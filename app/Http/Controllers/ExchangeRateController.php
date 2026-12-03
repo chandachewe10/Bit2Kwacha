@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\OpenNodeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -15,7 +16,7 @@ class ExchangeRateController extends Controller
     {
         try {
             $token = config('services.opennode.exchange_rates_token');
-            
+
             if (!$token) {
                 Log::error('Exchange rates token not configured');
                 return response()->json([
@@ -27,25 +28,22 @@ class ExchangeRateController extends Controller
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $token,
                 'Accept' => 'application/json',
-            ])->get('https://api.opennode.com/v1/rates');
+            ])->timeout(12)->get(OpenNodeService::url('/rates'));
 
             if ($response->successful()) {
                 $data = $response->json();
-                
-                // OpenNode returns rates in format: { "data": { "BTCZMW": { "ZMW": 2101052.9, "BTC": 4.8e-7, ... }, ... } }
-                // Extract ZMW rate from BTCZMW entry
+
                 $btcZmwRate = null;
                 $btcUsdRate = null;
-                
+
                 if (isset($data['data']['BTCZMW']['ZMW'])) {
                     $btcZmwRate = (float) $data['data']['BTCZMW']['ZMW'];
                 }
-                
-                // Also get USD rate for fallback
+
                 if (isset($data['data']['BTCUSD']['USD'])) {
                     $btcUsdRate = (float) $data['data']['BTCUSD']['USD'];
                 }
-                
+
                 return response()->json([
                     'status' => 'success',
                     'btc_zmw' => $btcZmwRate,
@@ -55,20 +53,18 @@ class ExchangeRateController extends Controller
                     'buy_network_fee' => (float) config('services.bitcoin.buy_network_fee'),
                     'sell_network_fee' => (float) config('services.bitcoin.sell_network_fee'),
                 ]);
-            } else {
-                Log::error('OpenNode rates API error: ' . $response->body());
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Failed to fetch exchange rates',
-                    'error' => $response->json(),
-                ], $response->status());
             }
-        } catch (\Exception $e) {
-            Log::error('Error fetching exchange rates: ' . $e->getMessage());
+
+            Log::error('OpenNode rates API error', ['http_status' => $response->status()]);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to fetch exchange rates',
+            ], $response->status() >= 400 ? $response->status() : 502);
+        } catch (\Throwable $e) {
+            Log::error('Error fetching exchange rates', ['message' => $e->getMessage()]);
             return response()->json([
                 'status' => 'error',
                 'message' => 'An error occurred while fetching exchange rates',
-                'error' => config('app.debug') ? $e->getMessage() : null,
             ], 500);
         }
     }
@@ -79,8 +75,25 @@ class ExchangeRateController extends Controller
     public function checkBalance(Request $request)
     {
         try {
+            $validated = $request->validate([
+                'amount_sats' => 'required|numeric|min:1',
+            ]);
+
+            $amountSats = (float) $validated['amount_sats'];
+            $amountBtc = $amountSats / 100000000;
+
+            if (!config('services.balance_check.enabled', true)) {
+                return response()->json([
+                    'status' => 'success',
+                    'sufficient' => true,
+                    'balance_check_skipped' => true,
+                    'required_btc' => $amountBtc,
+                    'required_sats' => $amountSats,
+                ]);
+            }
+
             $token = config('services.opennode.balance_check_token');
-            
+
             if (!$token) {
                 Log::error('Balance check token not configured');
                 return response()->json([
@@ -89,55 +102,43 @@ class ExchangeRateController extends Controller
                 ], 500);
             }
 
-            $request->validate([
-                'amount_sats' => 'required|numeric|min:1',
-            ]);
-
-            $amountSats = (float) $request->input('amount_sats');
-            $amountBtc = $amountSats / 100000000; // Convert SATS to BTC
-
-            // Fetch balance from OpenNode
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $token,
                 'Accept' => 'application/json',
-            ])->get('https://api.opennode.com/v1/account/balance');
+            ])->timeout(12)->get(OpenNodeService::url('/account/balance'));
 
             if ($response->successful()) {
                 $data = $response->json();
-                // Note: OpenNode returns balance in SATS, not BTC, even though field is labeled "BTC"
+                // OpenNode returns balance in SATS, even though field is labeled "BTC"
                 $balanceSats = (float) ($data['data']['balance']['BTC'] ?? 0);
-                $balanceBtc = $balanceSats / 100000000; // Convert SATS to BTC
-                
-                $isSufficient = $balanceSats >= $amountSats;
-                
+                $balanceBtc = $balanceSats / 100000000;
+
                 return response()->json([
                     'status' => 'success',
-                    'sufficient' => $isSufficient,
+                    'sufficient' => $balanceSats >= $amountSats,
                     'balance_btc' => $balanceBtc,
                     'required_btc' => $amountBtc,
                     'balance_sats' => $balanceSats,
                     'required_sats' => $amountSats,
                 ]);
-            } else {
-                Log::error('OpenNode balance API error: ' . $response->body());
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Failed to check balance',
-                    'error' => $response->json(),
-                ], $response->status());
             }
+
+            Log::error('OpenNode balance API error', ['http_status' => $response->status()]);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to check balance',
+            ], 502);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Validation failed',
                 'errors' => $e->errors(),
             ], 422);
-        } catch (\Exception $e) {
-            Log::error('Error checking balance: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error('Error checking OpenNode balance', ['message' => $e->getMessage()]);
             return response()->json([
                 'status' => 'error',
                 'message' => 'An error occurred while checking balance',
-                'error' => config('app.debug') ? $e->getMessage() : null,
             ], 500);
         }
     }
@@ -148,8 +149,17 @@ class ExchangeRateController extends Controller
     public function getBalance()
     {
         try {
+            if (!config('services.balance_check.enabled', true)) {
+                return response()->json([
+                    'status' => 'success',
+                    'balance_check_skipped' => true,
+                    'balance_btc' => null,
+                    'balance_sats' => null,
+                ]);
+            }
+
             $token = config('services.opennode.balance_check_token');
-            
+
             if (!$token) {
                 Log::error('Balance check token not configured');
                 return response()->json([
@@ -158,41 +168,34 @@ class ExchangeRateController extends Controller
                 ], 500);
             }
 
-            // Fetch balance from OpenNode
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $token,
                 'Accept' => 'application/json',
-            ])->get('https://api.opennode.com/v1/account/balance');
+            ])->timeout(12)->get(OpenNodeService::url('/account/balance'));
 
             if ($response->successful()) {
                 $data = $response->json();
-                // Note: OpenNode returns balance in SATS, not BTC, even though field is labeled "BTC"
                 $balanceSats = (float) ($data['data']['balance']['BTC'] ?? 0);
-                $balanceBtc = $balanceSats / 100000000; // Convert SATS to BTC
-                
+                $balanceBtc = $balanceSats / 100000000;
+
                 return response()->json([
                     'status' => 'success',
                     'balance_btc' => $balanceBtc,
                     'balance_sats' => $balanceSats,
-                    'raw_response' => $data, // Include raw response for debugging
                 ]);
-            } else {
-                Log::error('OpenNode balance API error: ' . $response->body());
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Failed to fetch balance',
-                    'error' => $response->json(),
-                    'raw_response' => $response->body(),
-                ], $response->status());
             }
-        } catch (\Exception $e) {
-            Log::error('Error fetching balance: ' . $e->getMessage());
+
+            Log::error('OpenNode balance API error', ['http_status' => $response->status()]);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to fetch balance',
+            ], 502);
+        } catch (\Throwable $e) {
+            Log::error('Error fetching OpenNode balance', ['message' => $e->getMessage()]);
             return response()->json([
                 'status' => 'error',
                 'message' => 'An error occurred while fetching balance',
-                'error' => config('app.debug') ? $e->getMessage() : null,
             ], 500);
         }
     }
 }
-

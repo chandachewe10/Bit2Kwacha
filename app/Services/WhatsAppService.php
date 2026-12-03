@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\LogSanitizer;
 use Illuminate\Support\Facades\Log;
 use Chandachewe\Whatsapp\Messages\TextMessage;
 use Chandachewe\Whatsapp\Messages\ButtonMessage;
@@ -98,14 +99,13 @@ class WhatsAppService
             if (isset($responseData['messages']) || (isset($responseData['error']) && $responseData['error']['code'] === 131047)) {
                 // Success or user needs to initiate conversation first
                 Log::info('WhatsApp message with QR code sent', [
-                    'phone' => $phoneNumber,
-                    'response' => $responseData
+                    'phone' => LogSanitizer::maskPhone($phoneNumber),
                 ]);
                 return true;
             } else {
                 Log::error('Failed to send WhatsApp message with QR code', [
-                    'phone' => $phoneNumber,
-                    'response' => $response
+                    'phone' => LogSanitizer::maskPhone($phoneNumber),
+                    'error_code' => $responseData['error']['code'] ?? null,
                 ]);
                 return false;
             }
@@ -136,14 +136,13 @@ class WhatsAppService
             if (isset($responseData['messages']) || (isset($responseData['error']) && $responseData['error']['code'] === 131047)) {
                 // Success or user needs to initiate conversation first
                 Log::info('WhatsApp text message sent', [
-                    'phone' => $phoneNumber,
-                    'response' => $responseData
+                    'phone' => LogSanitizer::maskPhone($phoneNumber),
                 ]);
                 return true;
             } else {
                 Log::error('Failed to send WhatsApp text message', [
-                    'phone' => $phoneNumber,
-                    'response' => $response
+                    'phone' => LogSanitizer::maskPhone($phoneNumber),
+                    'error_code' => $responseData['error']['code'] ?? null,
                 ]);
                 return false;
             }
@@ -170,25 +169,20 @@ class WhatsAppService
 
         // Check if phone is empty after cleaning
         if (empty($cleanedPhone)) {
-            Log::warning('Phone number is empty after cleaning', ['original' => $phone]);
+            Log::warning('Phone number is empty after cleaning');
             return null;
         }
 
         // If already starts with country code (260), validate and return
         if (substr($cleanedPhone, 0, 3) === '260') {
             $phoneWithoutCountry = substr($cleanedPhone, 3);
-            // Zambian numbers should be 9 digits after country code (allow 8-10 for flexibility)
-            if (strlen($phoneWithoutCountry) >= 8 && strlen($phoneWithoutCountry) <= 10) {
-                return $cleanedPhone;
-            } else {
+            if (strlen($phoneWithoutCountry) < 8 || strlen($phoneWithoutCountry) > 10) {
                 Log::warning('Phone number with country code has invalid length', [
-                    'original' => $phone,
-                    'formatted' => $cleanedPhone,
-                    'length_after_country' => strlen($phoneWithoutCountry)
+                    'phone' => LogSanitizer::maskPhone($cleanedPhone),
+                    'length_after_country' => strlen($phoneWithoutCountry),
                 ]);
-                // Still return it, but log a warning
-                return $cleanedPhone;
             }
+            return $cleanedPhone;
         }
 
         // If starts with 0, replace with country code
@@ -203,18 +197,10 @@ class WhatsAppService
         $phoneWithoutCountry = substr($formattedPhone, 3);
         if (strlen($phoneWithoutCountry) < 8 || strlen($phoneWithoutCountry) > 10) {
             Log::warning('Phone number length validation warning', [
-                'original' => $phone,
-                'cleaned' => $cleanedPhone,
-                'formatted' => $formattedPhone,
-                'length_after_country' => strlen($phoneWithoutCountry)
+                'phone' => LogSanitizer::maskPhone($formattedPhone),
+                'length_after_country' => strlen($phoneWithoutCountry),
             ]);
-            // Still return it, but log a warning
         }
-
-        Log::info('Phone number formatted', [
-            'original' => $phone,
-            'formatted' => $formattedPhone
-        ]);
 
         // Return without + prefix (WhatsApp Business API uses format: 260971176778)
         return $formattedPhone;

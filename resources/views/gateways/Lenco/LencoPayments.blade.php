@@ -14,28 +14,33 @@
 
     <script>
         function makePaymentsWithLenco() {
+            const paymentReference = @json($data['reference']);
+
             LencoPay.getPaid({
-                key: "{{ env('LENCO_PUBLIC_KEY') }}",
-                reference: 'ref-' + Date.now(),
-                email: "{{ $data['email'] ?? 'customer@bitkwik.com' }}",
-                amount: {{ $data['total_amount'] }},
+                key: @json(config('services.lenco.public_key')),
+                reference: paymentReference,
+                email: @json($data['email'] ?? 'customer@bitkwik.com'),
+                amount: @json($data['total_amount']),
                 currency: "ZMW",
                 channels: ["card", "mobile-money"],
                 customer: {
-                    firstName: "{{ $data['name'] ?? 'Customer' }}",
+                    firstName: @json($data['name'] ?? 'Customer'),
                     lastName: "",
-                    phone: "{{ $data['phone'] ?? '' }}",
+                    phone: @json($data['phone'] ?? ''),
                 },
 
                 onSuccess: function (response) {
-
                     let formData = new FormData();
                     formData.append("_token", "{{ csrf_token() }}");
-                    formData.append("payment_data", JSON.stringify(response));
-                    formData.append("amount", "{{ $data['total_amount'] }}");
+                    formData.append("reference", (response && response.reference) ? response.reference : paymentReference);
+                    formData.append("payment_data", JSON.stringify(response || {}));
+                    formData.append("amount", @json((string) $data['total_amount']));
 
                     fetch("{{ route('complete.subscription') }}", {
                         method: "POST",
+                        headers: {
+                            "Accept": "application/json"
+                        },
                         body: formData,
                     })
                         .then(res => res.json())
@@ -43,23 +48,41 @@
                             if (data.status === "success") {
                                 alert("✅ Bitcoin withdrawal created successfully! Scan the QR code using your wallet to receive the payment. The QRCode expires after 10 minutes.");
 
-                                // Show QR code on the page
                                 if (data.qr_code_path) {
-                                    let qrContainer = document.createElement("div");
+                                    const qrContainer = document.createElement("div");
                                     qrContainer.style.cssText = "text-align: center; padding: 20px;";
-                                    qrContainer.innerHTML = `
-                                    <h3>Scan this QR code with your Lightning wallet:</h3>
-                                    <img src="/images/qrcodes/${data.qr_code_path}" style="max-width: 400px; margin: 20px auto; display: block;" />
-                                    <p>Or copy this Lightning invoice:</p>
-                                    <p style="word-break: break-all; padding: 10px; background: #f0f0f0; border-radius: 5px;">${data.lnurl || ''}</p>
-                                    <div style="margin-top: 20px;">
-                                        <a href="lightning:${data.lnurl || ''}" style="display: inline-block; padding: 10px 20px; background-color: #F7931A; color: white; text-decoration: none; border-radius: 5px; font-weight: bold;">Open in Wallet</a>
-                                    </div>
-                                `;
+
+                                    const heading = document.createElement("h3");
+                                    heading.textContent = "Scan this QR code with your Lightning wallet:";
+                                    qrContainer.appendChild(heading);
+
+                                    const img = document.createElement("img");
+                                    img.src = "/images/qrcodes/" + encodeURIComponent(data.qr_code_path);
+                                    img.style.cssText = "max-width: 400px; margin: 20px auto; display: block;";
+                                    qrContainer.appendChild(img);
+
+                                    const label = document.createElement("p");
+                                    label.textContent = "Or copy this Lightning invoice:";
+                                    qrContainer.appendChild(label);
+
+                                    const lnurlText = document.createElement("p");
+                                    lnurlText.style.cssText = "word-break: break-all; padding: 10px; background: #f0f0f0; border-radius: 5px;";
+                                    lnurlText.textContent = data.lnurl || "";
+                                    qrContainer.appendChild(lnurlText);
+
+                                    const linkWrap = document.createElement("div");
+                                    linkWrap.style.marginTop = "20px";
+                                    const walletLink = document.createElement("a");
+                                    walletLink.href = "lightning:" + (data.lnurl || "");
+                                    walletLink.textContent = "Open in Wallet";
+                                    walletLink.style.cssText = "display: inline-block; padding: 10px 20px; background-color: #F7931A; color: white; text-decoration: none; border-radius: 5px; font-weight: bold;";
+                                    linkWrap.appendChild(walletLink);
+                                    qrContainer.appendChild(linkWrap);
+
                                     document.body.appendChild(qrContainer);
                                 }
                             } else {
-                                alert("⚠️ " + data.message);
+                                alert("⚠️ " + (data.message || "Payment verification failed."));
                             }
                         })
                         .catch(error => {

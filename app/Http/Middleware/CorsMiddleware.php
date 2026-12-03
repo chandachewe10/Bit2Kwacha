@@ -15,29 +15,57 @@ class CorsMiddleware
      */
     public function handle(Request $request, Closure $next): Response
     {
-        // Handle preflight requests first
+        $allowedOrigins = config('services.cors.allowed_origins', []);
+        $origin = $request->headers->get('Origin');
+        $allowOriginHeader = $this->resolveAllowedOrigin($origin, is_array($allowedOrigins) ? $allowedOrigins : []);
+
         if ($request->getMethod() === 'OPTIONS') {
-            return response('', 200)
-                ->header('Access-Control-Allow-Origin', '*')
-                ->header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-                ->header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, ngrok-skip-browser-warning')
-                ->header('Access-Control-Max-Age', '86400');
+            $response = response('', 204);
+            if ($allowOriginHeader !== null) {
+                $response->headers->set('Access-Control-Allow-Origin', $allowOriginHeader);
+                $response->headers->set('Vary', 'Origin');
+            }
+            $response->headers->set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+            $response->headers->set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, ngrok-skip-browser-warning');
+            $response->headers->set('Access-Control-Max-Age', '86400');
+
+            return $response;
         }
 
         $response = $next($request);
 
-        // Add CORS headers
-        $response->headers->set('Access-Control-Allow-Origin', '*');
-        $response->headers->set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-        $response->headers->set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, ngrok-skip-browser-warning');
-        $response->headers->set('Access-Control-Max-Age', '86400');
-        
-        // Prevent session/cookie issues that might trigger CSRF
+        if ($allowOriginHeader !== null) {
+            $response->headers->set('Access-Control-Allow-Origin', $allowOriginHeader);
+            $response->headers->set('Vary', 'Origin');
+            $response->headers->set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+            $response->headers->set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, ngrok-skip-browser-warning');
+            $response->headers->set('Access-Control-Max-Age', '86400');
+        }
+
         $response->headers->set('Cache-Control', 'no-cache, no-store, must-revalidate');
         $response->headers->set('Pragma', 'no-cache');
         $response->headers->set('Expires', '0');
 
         return $response;
     }
-}
 
+    private function resolveAllowedOrigin(?string $origin, array $allowedOrigins): ?string
+    {
+        if (in_array('*', $allowedOrigins, true)) {
+            return '*';
+        }
+
+        if (!$origin) {
+            return null;
+        }
+
+        $normalizedOrigin = rtrim($origin, '/');
+        foreach ($allowedOrigins as $allowed) {
+            if (rtrim((string) $allowed, '/') === $normalizedOrigin) {
+                return $origin;
+            }
+        }
+
+        return null;
+    }
+}

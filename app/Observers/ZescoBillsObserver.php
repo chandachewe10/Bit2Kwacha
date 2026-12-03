@@ -11,8 +11,10 @@ class ZescoBillsObserver
      */
     public function created(ZescoBills $zescoBills): void
     {
-        $zescoBills->user_id = auth()->user()->id;
-        $zescoBills->save();
+        if (auth()->check() && !$zescoBills->user_id) {
+            $zescoBills->user_id = auth()->id();
+            $zescoBills->save();
+        }
     }
 
     /**

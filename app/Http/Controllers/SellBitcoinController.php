@@ -2,29 +2,46 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BitCoinToMobileMoney;
+use App\Services\BitcoinPricingService;
+use App\Services\OpenNodeService;
+use App\Services\ZambianMobileNumber;
+use App\Support\LogSanitizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
-use App\Models\BitCoinToMobileMoney;
-use App\Services\OpenNodeService;
-
 
 class SellBitcoinController extends Controller
 {
     /**
-     * Check Lenco wallet balance to ensure we have enough ZMW float
-     * to pay the user when they sell Bitcoin.
+     * Check Lenco wallet balance to ensure enough ZMW float when CHECK_BALANCE is enabled.
      *
-     * @param float|null $requiredAmount  Optional ZMW amount to validate against
-     * @return array  ['status' => 'success'|'error', 'available_balance' => float, 'sufficient' => bool, ...]
+     * @param float|null $requiredAmount
+     * @return array
      */
     public function checkLencoFloat($requiredAmount = null)
     {
+        if (!config('services.balance_check.enabled', true)) {
+            $result = [
+                'status' => 'success',
+                'balance_check_skipped' => true,
+                'currency' => 'ZMW',
+            ];
+
+            if ($requiredAmount !== null) {
+                $result['sufficient'] = true;
+                $result['required_amount'] = (float) $requiredAmount;
+            }
+
+            return $result;
+        }
+
         try {
             $token = config('services.lenco.token');
             $walletUuid = config('services.lenco.wallet_uuid');
-            $baseUri = config('services.lenco.base_uri');
+            $baseUri = rtrim((string) config('services.lenco.base_uri'), '/');
 
             if (!$token || !$walletUuid || !$baseUri) {
                 Log::error('Lenco configuration missing for balance check');
@@ -37,21 +54,20 @@ class SellBitcoinController extends Controller
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $token,
                 'Accept' => 'application/json',
-            ])->get("{$baseUri}/accounts/{$walletUuid}/balance");
+            ])->timeout(12)->get("{$baseUri}/accounts/{$walletUuid}/balance");
 
             if (!$response->successful()) {
-                Log::error('Lenco balance API error: ' . $response->body());
+                Log::error('Lenco balance API error', ['http_status' => $response->status()]);
                 return [
                     'status' => 'error',
                     'message' => 'Unable to verify available float. Please try again later.',
-                    'http_status' => $response->status(),
                 ];
             }
 
             $data = $response->json();
 
-            if (!($data['status'] ?? false)) {
-                Log::error('Lenco balance API returned unsuccessful status: ' . json_encode($data));
+            if (!is_array($data) || !($data['status'] ?? false)) {
+                Log::error('Lenco balance API returned unsuccessful status');
                 return [
                     'status' => 'error',
                     'message' => 'Unable to verify available float. Please try again later.',
@@ -68,17 +84,16 @@ class SellBitcoinController extends Controller
             ];
 
             if ($requiredAmount !== null) {
-                $result['sufficient'] = $availableBalance >= $requiredAmount;
-                $result['required_amount'] = $requiredAmount;
+                $result['sufficient'] = $availableBalance >= (float) $requiredAmount;
+                $result['required_amount'] = (float) $requiredAmount;
             }
 
             return $result;
-        } catch (\Exception $e) {
-            Log::error('Error checking Lenco balance: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error('Error checking Lenco balance', ['message' => $e->getMessage()]);
             return [
                 'status' => 'error',
                 'message' => 'An error occurred while checking float. Please try again later.',
-                'error' => config('app.debug') ? $e->getMessage() : null,
             ];
         }
     }
@@ -88,29 +103,51 @@ class SellBitcoinController extends Controller
      */
     public function checkFloat(Request $request)
     {
-        $requiredAmount = $request->input('amount_kwacha') ? (float) $request->input('amount_kwacha') : null;
+        $validated = $request->validate([
+            'amount_kwacha' => 'nullable|numeric|min:0',
+        ]);
+
+        $requiredAmount = isset($validated['amount_kwacha']) ? (float) $validated['amount_kwacha'] : null;
         $result = $this->checkLencoFloat($requiredAmount);
 
-        $statusCode = $result['status'] === 'success' ? 200 : 500;
+        $statusCode = $result['status'] === 'success' ? 200 : 503;
         return response()->json($result, $statusCode);
     }
 
-    public function generateInvoice(Request $request)
+    public function generateInvoice(Request $request, BitcoinPricingService $pricing)
     {
         try {
-            // Validate request data
             $data = $request->validate([
-                'phone' => 'required|string',
+                'phone' => 'required|string|max:20',
                 'amount_sats' => 'required|numeric|min:500',
-                'amount_btc' => 'required|numeric',
-                'amount_kwacha' => 'required|numeric',
-                'conversion_fee' => 'required|numeric',
-                'total_sats' => 'required|numeric|min:500',
-                'network_fee' => 'required|numeric',
+                'amount_btc' => 'nullable|numeric|min:0',
+                'amount_kwacha' => 'nullable|numeric|min:0',
+                'conversion_fee' => 'nullable|numeric|min:0',
+                'total_sats' => 'nullable|numeric|min:500',
+                'network_fee' => 'nullable|numeric|min:0',
+                'recipient_name' => 'nullable|string|max:120',
             ]);
 
-            // ── Check Lenco wallet float before proceeding ──
-            $floatCheck = $this->checkLencoFloat((float) $data['amount_kwacha']);
+            $normalizedPhone = ZambianMobileNumber::normalize($data['phone']);
+            $serverCalc = $pricing->calculateSellFromSats((float) $data['amount_sats']);
+
+            // Reject client payloads whose kwacha/total_sats diverge significantly from server pricing
+            if (isset($data['amount_kwacha']) && (float) $data['amount_kwacha'] > ($serverCalc['amount_kwacha'] * 1.05 + 0.5)) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Quoted payout amount does not match current exchange rates. Please refresh and try again.',
+                ], 422);
+            }
+
+            if (isset($data['total_sats']) && (float) $data['total_sats'] < ($serverCalc['total_sats'] * 0.95)) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Invoice satoshi total does not match required rate and fees. Please refresh and try again.',
+                ], 422);
+            }
+
+            // Check Lenco wallet float before proceeding (honors CHECK_BALANCE setting)
+            $floatCheck = $this->checkLencoFloat($serverCalc['amount_kwacha']);
 
             if ($floatCheck['status'] !== 'success') {
                 return response()->json([
@@ -120,8 +157,10 @@ class SellBitcoinController extends Controller
             }
 
             if (!($floatCheck['sufficient'] ?? false)) {
-                $available = number_format($floatCheck['available_balance'] ?? 0, 2);
-                Log::warning('Insufficient Lenco float for sell. Required: ' . $data['amount_kwacha'] . ' ZMW, Available: ' . $available . ' ZMW');
+                Log::warning('Insufficient Lenco float for sell', [
+                    'required_zmw' => $serverCalc['amount_kwacha'],
+                    'available_zmw' => $floatCheck['available_balance'] ?? 0,
+                ]);
                 return response()->json([
                     'status' => 'error',
                     'message' => "We've temporarily run out of float. Please try again later or contact support.",
@@ -129,88 +168,85 @@ class SellBitcoinController extends Controller
                 ], 200);
             }
 
-            // Check OpenNode configuration
             $apiKey = config('services.opennode.api_key');
             $baseUri = config('services.opennode.base_uri');
+            $callbackUrl = config('services.opennode.mobile_money');
 
-            if (!$apiKey || !$baseUri) {
-                Log::error('OpenNode configuration missing');
+            if (!$apiKey || !$baseUri || !$callbackUrl) {
+                Log::error('OpenNode configuration missing for sell invoice');
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Payment gateway configuration error. Please contact support.',
                 ], 500);
             }
 
-            // Generate Lightning invoice using OpenNode
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $apiKey,
                 'Content-Type' => 'application/json',
-            ])->post(OpenNodeService::chargesUrl(), OpenNodeService::chargePayload([
-                        'amount' => (int) $data['total_sats'],
-                        'description' => 'Bitcoin to Kwacha - ' . $data['phone'],
-                        'customer_name' => 'Customer',
-                        'customer_email' => 'customer@bitkwik.com',
-                        'order_id' => 'sell_' . time(),
-                    ], config('services.opennode.mobile_money')));
+            ])->timeout(15)->post(OpenNodeService::chargesUrl(), OpenNodeService::chargePayload([
+                'amount' => (int) $serverCalc['total_sats'],
+                'description' => 'Bitcoin to Kwacha - ' . LogSanitizer::maskPhone($normalizedPhone),
+                'customer_name' => $data['recipient_name'] ?? 'Customer',
+                'customer_email' => 'customer@bitkwik.com',
+                'order_id' => 'sell_' . Str::uuid()->toString(),
+            ], $callbackUrl));
 
             if (!$response->successful()) {
-                Log::error('OpenNode invoice generation failed: ' . $response->body());
+                Log::error('OpenNode invoice generation failed', ['http_status' => $response->status()]);
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Failed to generate invoice. Please try again.',
-                    'details' => $response->json(),
-                ], 400);
+                ], 502);
             }
 
             $json = $response->json()['data'] ?? [];
             $bolt11 = $json['lightning_invoice']['payreq'] ?? null;
             $checkingId = $json['id'] ?? null;
 
-            if (!$bolt11) {
+            if (!$bolt11 || !$checkingId) {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Invoice generation failed. Please try again.',
-                ], 400);
+                ], 502);
             }
 
-            // Generate QR code with logo
-            $logoPath = public_path('ui/css/assets/img/logo.png');
-            // Process logo to add rounded corners
-            $processedLogoPath = $this->addRoundedCorners($logoPath);
+            $qrCodeFileName = null;
+            try {
+                $logoPath = public_path('ui/css/assets/img/logo.png');
+                $processedLogoPath = $this->addRoundedCorners($logoPath);
 
-            $qrCodeImage = QrCode::format('png')
-                ->size(400)
-                ->merge($processedLogoPath, .17, true)
-                ->generate($bolt11);
-            $qrCodeDir = public_path('images/qrcodes');
+                $qrCodeImage = QrCode::format('png')
+                    ->size(400)
+                    ->merge($processedLogoPath, .17, true)
+                    ->generate($bolt11);
+                $qrCodeDir = public_path('images/qrcodes');
 
-            // Ensure directory exists
-            if (!file_exists($qrCodeDir)) {
-                mkdir($qrCodeDir, 0755, true);
+                if (!file_exists($qrCodeDir)) {
+                    mkdir($qrCodeDir, 0755, true);
+                }
+
+                $qrCodeFileName = 'sell_bitcoin_' . Str::uuid()->toString() . '.png';
+                file_put_contents($qrCodeDir . '/' . $qrCodeFileName, $qrCodeImage);
+
+                if ($processedLogoPath !== $logoPath && file_exists($processedLogoPath)) {
+                    unlink($processedLogoPath);
+                }
+            } catch (\Throwable $qrEx) {
+                Log::warning('Sell QR code generation failed (non-fatal)', ['message' => $qrEx->getMessage()]);
             }
 
-            $qrCodeFileName = 'sell_bitcoin_' . time() . '.png';
-            $filePath = $qrCodeDir . '/' . $qrCodeFileName;
-            file_put_contents($filePath, $qrCodeImage);
-
-            // Clean up temporary logo file
-            if ($processedLogoPath !== $logoPath && file_exists($processedLogoPath)) {
-                unlink($processedLogoPath);
-            }
-
-            // Save transaction to database
             BitCoinToMobileMoney::create([
-                "user_id" => auth()->check() ? auth()->id() : null,
-                "amount_kwacha" => $data['amount_kwacha'],
-                "amount_sats" => $data['amount_sats'],
-                "amount_btc" => $data['amount_btc'],
-                "network_fee" => $data['network_fee'],
-                "total_sats" => $data['total_sats'],
-                "mobile_number" => $data['phone'],
-                "convenience_fee" => $data['conversion_fee'],
-                "customer_name" => 'Customer',
-                "customer_phone" => $data['phone'],
-                "delivery_email" => 'customer@bitkwik.com',
+                'user_id' => auth()->check() ? auth()->id() : null,
+                'amount_kwacha' => $serverCalc['amount_kwacha'],
+                'amount_sats' => $serverCalc['amount_sats'],
+                'amount_btc' => $serverCalc['amount_btc'],
+                'network_fee' => $serverCalc['network_fee'],
+                'total_sats' => $serverCalc['total_sats'],
+                'mobile_number' => $normalizedPhone,
+                'convenience_fee' => $serverCalc['conversion_fee'],
+                'customer_name' => $data['recipient_name'] ?? 'Customer',
+                'customer_phone' => $normalizedPhone,
+                'delivery_email' => 'customer@bitkwik.com',
                 'qr_code_path' => $qrCodeFileName,
                 'lightning_invoice_address' => $bolt11,
                 'checking_id' => $checkingId,
@@ -222,39 +258,30 @@ class SellBitcoinController extends Controller
                 'status' => 'success',
                 'bolt11' => $bolt11,
                 'qr_code_path' => $qrCodeFileName,
-                'qr_code_url' => asset('images/qrcodes/' . $qrCodeFileName),
+                'qr_code_url' => $qrCodeFileName ? asset('images/qrcodes/' . $qrCodeFileName) : null,
                 'checking_id' => $checkingId,
-                'amount_kwacha' => $data['amount_kwacha'],
-                'amount_sats' => $data['amount_sats'],
+                'amount_kwacha' => $serverCalc['amount_kwacha'],
+                'amount_sats' => $serverCalc['amount_sats'],
+                'total_sats' => $serverCalc['total_sats'],
                 'message' => 'Invoice generated successfully. Please scan the QR code to pay.',
             ]);
-
         } catch (\Illuminate\Validation\ValidationException $e) {
-            Log::error('Validation error: ' . json_encode($e->errors()));
             return response()->json([
                 'status' => 'error',
                 'message' => 'Validation failed. Please check your input.',
-                'error' => $e->getMessage(),
                 'errors' => $e->errors(),
             ], 422);
-        } catch (\Exception $e) {
-            Log::error('Error generating invoice: ' . $e->getMessage());
-            Log::error('File: ' . $e->getFile() . ' Line: ' . $e->getLine());
-            Log::error('Stack trace: ' . $e->getTraceAsString());
-
-            $errorMessage = config('app.debug')
-                ? $e->getMessage() . ' (File: ' . basename($e->getFile()) . ', Line: ' . $e->getLine() . ')'
-                : 'An error occurred. Please try again.';
+        } catch (\InvalidArgumentException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error generating sell invoice', ['message' => $e->getMessage()]);
 
             return response()->json([
                 'status' => 'error',
                 'message' => 'An error occurred. Please try again.',
-                'error' => $errorMessage,
-                'details' => config('app.debug') ? [
-                    'message' => $e->getMessage(),
-                    'file' => $e->getFile(),
-                    'line' => $e->getLine(),
-                ] : null,
             ], 500);
         }
     }
@@ -270,61 +297,31 @@ class SellBitcoinController extends Controller
             return $logoPath;
         }
 
-        // Enable alpha blending and save alpha
         imagealphablending($image, false);
         imagesavealpha($image, true);
 
-        // Get image dimensions
         $width = imagesx($image);
         $height = imagesy($image);
-
-        // Adjust radius if it's too large
         $radius = min($radius, $width / 2, $height / 2);
 
-        // Create mask for rounded corners
         for ($x = 0; $x < $width; $x++) {
             for ($y = 0; $y < $height; $y++) {
-                // Check if pixel is in corner regions
                 $inCorner = false;
 
-                // Top-left corner
                 if ($x < $radius && $y < $radius) {
-                    $dx = $radius - $x;
-                    $dy = $radius - $y;
-                    $distance = sqrt($dx * $dx + $dy * $dy);
-                    if ($distance > $radius) {
-                        $inCorner = true;
-                    }
-                }
-                // Top-right corner
-                elseif ($x >= $width - $radius && $y < $radius) {
-                    $dx = $x - ($width - $radius);
-                    $dy = $radius - $y;
-                    $distance = sqrt($dx * $dx + $dy * $dy);
-                    if ($distance > $radius) {
-                        $inCorner = true;
-                    }
-                }
-                // Bottom-left corner
-                elseif ($x < $radius && $y >= $height - $radius) {
-                    $dx = $radius - $x;
-                    $dy = $y - ($height - $radius);
-                    $distance = sqrt($dx * $dx + $dy * $dy);
-                    if ($distance > $radius) {
-                        $inCorner = true;
-                    }
-                }
-                // Bottom-right corner
-                elseif ($x >= $width - $radius && $y >= $height - $radius) {
-                    $dx = $x - ($width - $radius);
-                    $dy = $y - ($height - $radius);
-                    $distance = sqrt($dx * $dx + $dy * $dy);
-                    if ($distance > $radius) {
-                        $inCorner = true;
-                    }
+                    $distance = sqrt(($radius - $x) ** 2 + ($radius - $y) ** 2);
+                    $inCorner = $distance > $radius;
+                } elseif ($x >= $width - $radius && $y < $radius) {
+                    $distance = sqrt(($x - ($width - $radius)) ** 2 + ($radius - $y) ** 2);
+                    $inCorner = $distance > $radius;
+                } elseif ($x < $radius && $y >= $height - $radius) {
+                    $distance = sqrt(($radius - $x) ** 2 + ($y - ($height - $radius)) ** 2);
+                    $inCorner = $distance > $radius;
+                } elseif ($x >= $width - $radius && $y >= $height - $radius) {
+                    $distance = sqrt(($x - ($width - $radius)) ** 2 + ($y - ($height - $radius)) ** 2);
+                    $inCorner = $distance > $radius;
                 }
 
-                // Make corner pixels transparent
                 if ($inCorner) {
                     $transparent = imagecolorallocatealpha($image, 255, 255, 255, 127);
                     imagesetpixel($image, $x, $y, $transparent);
@@ -332,12 +329,10 @@ class SellBitcoinController extends Controller
             }
         }
 
-        // Save processed logo to temporary file
-        $tempPath = sys_get_temp_dir() . '/logo_rounded_' . time() . '.png';
+        $tempPath = sys_get_temp_dir() . '/logo_rounded_' . Str::uuid()->toString() . '.png';
         imagepng($image, $tempPath);
         imagedestroy($image);
 
         return $tempPath;
     }
 }
-

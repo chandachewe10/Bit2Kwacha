@@ -3,29 +3,38 @@
 namespace App\Http\Controllers;
 
 use App\Models\AirtimePurchase;
+use App\Services\BitcoinPricingService;
 use App\Services\OpenNodeService;
+use App\Services\ZambianMobileNumber;
+use App\Support\LogSanitizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class AirtimeController extends Controller
 {
-    public function generateInvoice(Request $request)
+    public function generateInvoice(Request $request, BitcoinPricingService $pricing)
     {
         try {
             $data = $request->validate([
-                'phone' => 'required|string',
+                'phone' => 'required|string|max:20',
                 'amount_kwacha' => 'required|numeric|min:5|max:1000',
-                'amount_sats' => 'required|numeric|min:1',
-                'amount_btc' => 'required|numeric',
-                'total_sats' => 'required|numeric|min:1',
+                'amount_sats' => 'nullable|numeric|min:1',
+                'amount_btc' => 'nullable|numeric|min:0',
+                'total_sats' => 'nullable|numeric|min:1',
             ]);
 
-            $serviceFeeRate = config('services.bitcoin.airtime_service_fee_rate', 0.001);
-            $data['conversion_fee'] = (int) round($data['amount_sats'] * $serviceFeeRate);
-            $data['network_fee'] = 0;
-            $data['total_sats'] = (int) round($data['amount_sats']) + $data['conversion_fee'];
+            $normalizedPhone = ZambianMobileNumber::normalize($data['phone']);
+            $serverCalc = $pricing->calculateAirtimeFromKwacha((float) $data['amount_kwacha']);
+
+            if (isset($data['total_sats']) && (float) $data['total_sats'] < ($serverCalc['total_sats'] * 0.95)) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Invoice satoshi total does not match current exchange rates. Please refresh and try again.',
+                ], 422);
+            }
 
             $apiKey = config('services.opennode.api_key');
             $callbackUrl = config('services.opennode.airtime');
@@ -49,32 +58,31 @@ class AirtimeController extends Controller
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $apiKey,
                 'Content-Type' => 'application/json',
-            ])->post(OpenNodeService::chargesUrl(), OpenNodeService::chargePayload([
-                'amount' => (int) $data['total_sats'],
-                'description' => 'Airtime purchase - ' . $data['phone'],
+            ])->timeout(15)->post(OpenNodeService::chargesUrl(), OpenNodeService::chargePayload([
+                'amount' => (int) $serverCalc['total_sats'],
+                'description' => 'Airtime purchase - ' . LogSanitizer::maskPhone($normalizedPhone),
                 'customer_name' => 'Customer',
                 'customer_email' => 'customer@bitkwik.com',
-                'order_id' => 'airtime_' . time(),
+                'order_id' => 'airtime_' . Str::uuid()->toString(),
             ], $callbackUrl));
 
             if (!$response->successful()) {
-                Log::error('OpenNode airtime invoice generation failed: ' . $response->body());
+                Log::error('OpenNode airtime invoice generation failed', ['http_status' => $response->status()]);
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Failed to generate invoice. Please try again.',
-                    'details' => $response->json(),
-                ], 400);
+                ], 502);
             }
 
             $json = $response->json()['data'] ?? [];
             $bolt11 = $json['lightning_invoice']['payreq'] ?? null;
             $checkingId = $json['id'] ?? null;
 
-            if (!$bolt11) {
+            if (!$bolt11 || !$checkingId) {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Invoice generation failed. Please try again.',
-                ], 400);
+                ], 502);
             }
 
             $qrCodeFileName = null;
@@ -92,25 +100,25 @@ class AirtimeController extends Controller
                     mkdir($qrCodeDir, 0755, true);
                 }
 
-                $qrCodeFileName = 'airtime_' . time() . '.png';
+                $qrCodeFileName = 'airtime_' . Str::uuid()->toString() . '.png';
                 file_put_contents($qrCodeDir . '/' . $qrCodeFileName, $qrCodeImage);
 
                 if ($processedLogoPath !== $logoPath && file_exists($processedLogoPath)) {
                     unlink($processedLogoPath);
                 }
             } catch (\Throwable $qrEx) {
-                Log::warning('Airtime QR code generation failed (non-fatal): ' . $qrEx->getMessage());
+                Log::warning('Airtime QR code generation failed (non-fatal)', ['message' => $qrEx->getMessage()]);
             }
 
             AirtimePurchase::create([
                 'user_id' => auth()->check() ? auth()->id() : null,
-                'mobile_number' => $data['phone'],
-                'amount_kwacha' => $data['amount_kwacha'],
-                'amount_sats' => $data['amount_sats'],
-                'amount_btc' => $data['amount_btc'],
-                'convenience_fee' => $data['conversion_fee'],
-                'total_sats' => $data['total_sats'],
-                'network_fee' => $data['network_fee'],
+                'mobile_number' => $normalizedPhone,
+                'amount_kwacha' => $serverCalc['amount_kwacha'],
+                'amount_sats' => $serverCalc['amount_sats'],
+                'amount_btc' => $serverCalc['amount_btc'],
+                'convenience_fee' => $serverCalc['conversion_fee'],
+                'total_sats' => $serverCalc['total_sats'],
+                'network_fee' => $serverCalc['network_fee'],
                 'qr_code_path' => $qrCodeFileName,
                 'lightning_invoice_address' => $bolt11,
                 'checking_id' => $checkingId,
@@ -124,9 +132,9 @@ class AirtimeController extends Controller
                 'qr_code_path' => $qrCodeFileName,
                 'qr_code_url' => $qrCodeFileName ? asset('images/qrcodes/' . $qrCodeFileName) : null,
                 'checking_id' => $checkingId,
-                'amount_kwacha' => $data['amount_kwacha'],
-                'amount_sats' => $data['amount_sats'],
-                'total_sats' => $data['total_sats'],
+                'amount_kwacha' => $serverCalc['amount_kwacha'],
+                'amount_sats' => $serverCalc['amount_sats'],
+                'total_sats' => $serverCalc['total_sats'],
                 'message' => 'Invoice generated successfully. Please scan the QR code to pay.',
             ]);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -135,13 +143,17 @@ class AirtimeController extends Controller
                 'message' => 'Validation failed. Please check your input.',
                 'errors' => $e->errors(),
             ], 422);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
         } catch (\Throwable $e) {
-            Log::error('Error generating airtime invoice: ' . $e->getMessage());
+            Log::error('Error generating airtime invoice', ['message' => $e->getMessage()]);
 
             return response()->json([
                 'status' => 'error',
                 'message' => 'An error occurred. Please try again.',
-                'error' => config('app.debug') ? $e->getMessage() : null,
             ], 500);
         }
     }
@@ -189,7 +201,7 @@ class AirtimeController extends Controller
             }
         }
 
-        $tempPath = sys_get_temp_dir() . '/logo_rounded_' . time() . '.png';
+        $tempPath = sys_get_temp_dir() . '/logo_rounded_' . Str::uuid()->toString() . '.png';
         imagepng($image, $tempPath);
         imagedestroy($image);
 

@@ -4,15 +4,47 @@ namespace App\Services;
 
 class OpenNodeService
 {
-    public static function chargesUrl(): string
+    public static function url(string $path = ''): string
     {
-        $baseUri = config('services.opennode.base_uri');
+        $baseUri = (string) config('services.opennode.base_uri', 'https://api.opennode.com/v1');
+        if ($baseUri === '') {
+            $baseUri = 'https://api.opennode.com/v1';
+        }
 
         if (!str_starts_with($baseUri, 'http')) {
             $baseUri = 'https://' . ltrim($baseUri, '/');
         }
 
-        return rtrim($baseUri, '/') . '/charges';
+        $baseUri = rtrim($baseUri, '/');
+        if ($path === '') {
+            return $baseUri;
+        }
+
+        return $baseUri . '/' . ltrim($path, '/');
+    }
+
+    public static function withdrawalUrl(string $path = ''): string
+    {
+        $baseUri = (string) config('services.opennode.base_uri_withdrawal', 'https://api.opennode.com/v2');
+        if ($baseUri === '') {
+            $baseUri = 'https://api.opennode.com/v2';
+        }
+
+        if (!str_starts_with($baseUri, 'http')) {
+            $baseUri = 'https://' . ltrim($baseUri, '/');
+        }
+
+        $baseUri = rtrim($baseUri, '/');
+        if ($path === '') {
+            return $baseUri;
+        }
+
+        return $baseUri . '/' . ltrim($path, '/');
+    }
+
+    public static function chargesUrl(): string
+    {
+        return self::url('/charges');
     }
 
     /**
