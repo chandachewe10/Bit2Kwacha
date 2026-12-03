@@ -20,6 +20,7 @@ class BitCoinToMobileMoney extends Model
         'network_fee',
         'lightning_invoice_address',
         'payment_status',
+        'payout_status',
         'paid_at',
         'transaction_id',
         'checking_id',

@@ -24,6 +24,7 @@ class BitCoinToBankAccount extends Model
         'bank_account_type',
         'lightning_invoice_address',
         'payment_status',
+        'payout_status',
         'paid_at',
         'transaction_id',
         'checking_id',

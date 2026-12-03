@@ -3,85 +3,125 @@
 namespace App\Http\Controllers\Lenco;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
 use App\Models\MobileToBitcoin;
+use App\Services\OpenNodeWebhookVerifier;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class ConfirmMobileToBitcoinController extends Controller
 {
-    public function confirmMobileToBitcoinPayments(Request $request)
+    public function confirmMobileToBitcoinPayments(Request $request, OpenNodeWebhookVerifier $verifier)
     {
+        if (!$verifier->verifyWithdrawal($request)) {
+            Log::warning('Rejected OpenNode withdrawal webhook due to invalid signature', [
+                'checking_id' => $request->input('id'),
+                'ip' => $request->ip(),
+            ]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Invalid webhook signature',
+            ], 401);
+        }
+
         try {
-            Log::info('OPENNODE Webhook Raw:', $request->all());
+            $data = $request->all();
+            $checkingId = (string) ($data['id'] ?? '');
+            $status = strtolower((string) ($data['status'] ?? ''));
 
-            $data = $request->all(); 
-
-            Log::info('OPENNODE Webhook Parsed:', $data);
-
-            if (empty($data['id'])) {
-                throw new \Exception('Missing id (used as checking_id?)');
+            if ($checkingId === '') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Missing checking_id',
+                ], 400);
             }
 
-            // Try to find payment by checking_id (webhook id)
-            $checkingId = $data['id'];
-            
-            // Also check lnurl_withdrawal.id if it exists (it's a JSON string)
             $lnurlWithdrawalId = null;
             if (isset($data['lnurl_withdrawal']) && is_string($data['lnurl_withdrawal'])) {
                 $lnurlWithdrawal = json_decode($data['lnurl_withdrawal'], true);
-                if (isset($lnurlWithdrawal['id'])) {
-                    $lnurlWithdrawalId = $lnurlWithdrawal['id'];
-                    Log::info('Found lnurl_withdrawal.id:', ['id' => $lnurlWithdrawalId]);
+                if (is_array($lnurlWithdrawal) && !empty($lnurlWithdrawal['id'])) {
+                    $lnurlWithdrawalId = (string) $lnurlWithdrawal['id'];
                 }
             }
 
-            Log::info('Searching for payment with checking_id:', [
-                'main_id' => $checkingId,
-                'lnurl_withdrawal_id' => $lnurlWithdrawalId
+            Log::info('Verified OpenNode withdrawal webhook received', [
+                'checking_id' => $checkingId,
+                'status' => $status,
             ]);
 
-            // Try to find payment by main id first
-            $payment = MobileToBitcoin::where('checking_id', $checkingId)
-                ->first();
-            
-            // If not found and we have lnurl_withdrawal.id, try that
-            if (!$payment && $lnurlWithdrawalId) {
-                Log::info('Trying lnurl_withdrawal.id as checking_id');
-                $payment = MobileToBitcoin::where('checking_id', $lnurlWithdrawalId)
+            $outcome = DB::transaction(function () use ($checkingId, $lnurlWithdrawalId, $status) {
+                $payment = MobileToBitcoin::where('checking_id', $checkingId)
+                    ->lockForUpdate()
                     ->first();
-            }
 
-            if (!$payment) {
-                Log::warning('Invalid checking_id in webhook', [
-                    'checking_id' => $data['id'],
-                    'webhook_data' => $data
+                if (!$payment && $lnurlWithdrawalId) {
+                    $payment = MobileToBitcoin::where('checking_id', $lnurlWithdrawalId)
+                        ->lockForUpdate()
+                        ->first();
+                }
+
+                if (!$payment) {
+                    return ['state' => 'not_found'];
+                }
+
+                // Monotonic idempotency: never revert an already-confirmed withdrawal
+                if ($payment->is_used) {
+                    return ['state' => 'already_processed', 'payment' => $payment];
+                }
+
+                if ($status === 'confirmed') {
+                    $payment->update([
+                        'is_used' => true,
+                    ]);
+                } elseif (in_array($status, ['error', 'failed'], true)) {
+                    $payment->update([
+                        'is_used' => false,
+                    ]);
+                    Log::warning('OpenNode withdrawal reported error/failure', [
+                        'payment_id' => $payment->id,
+                        'status' => $status,
+                    ]);
+                }
+
+                return ['state' => 'updated', 'payment' => $payment];
+            });
+
+            if ($outcome['state'] === 'not_found') {
+                Log::warning('Withdrawal webhook with unknown checking_id', [
+                    'checking_id' => $checkingId,
                 ]);
+
                 return response()->json([
-                    'status'  => 'error',
+                    'status' => 'error',
                     'message' => 'Invalid checking_id',
                 ], 400);
             }
 
-            $isConfirmed = false;
-            if (isset($data['status'])) {
-                $isConfirmed = ($data['status'] === 'confirmed');
+            if ($outcome['state'] === 'already_processed') {
+                return response()->json([
+                    'status' => 'success',
+                    'message' => 'Withdrawal already confirmed',
+                ]);
             }
 
-            $payment->update([
-                'payment_status' => 'paid',
-                'is_used'        => $isConfirmed,
-            ]);
+            $fresh = $outcome['payment']->fresh();
 
             return response()->json([
-                'status'  => 'success',
-                'payment' => $payment,
+                'status' => 'success',
+                'checking_id' => $fresh->checking_id,
+                'payment_status' => $fresh->payment_status,
+                'is_used' => (bool) $fresh->is_used,
             ]);
-
         } catch (\Throwable $e) {
-            Log::error('API Error:', ['message' => $e->getMessage()]);
-            return response()->json([
-                'status'  => 'error',
+            Log::error('Error confirming mobile-to-bitcoin withdrawal', [
+                'checking_id' => $request->input('id'),
                 'message' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to process webhook.',
             ], 500);
         }
     }
