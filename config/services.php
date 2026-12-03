@@ -45,6 +45,25 @@ return [
         'base_uri' => env('LENCO_BASE_URI', 'https://api.lenco.co/access/v2'),
         'wallet_uuid' => env('LENCO_WALLET_UUID'),
         'public_key' => env('LENCO_PUBLIC_KEY'),
+        'webhook_hash_key' => env('LENCO_WEBHOOK_HASH_KEY'),
+    ],
+    'balance_check' => [
+        'enabled' => (static function (): bool {
+            $value = env('CHECK_BALANCE');
+            if ($value === null || $value === '') {
+                $value = env('CHECK.BALANCE');
+            }
+            if ($value === null || $value === '') {
+                return true;
+            }
+            return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
+        })(),
+    ],
+    'cors' => [
+        'allowed_origins' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CORS_ALLOWED_ORIGINS', env('APP_URL', '')))
+        ))),
     ],
     'whatsapp' => [
         'version' => env('WHATSAPP_VERSION', 'v19.0'),
@@ -59,6 +78,6 @@ return [
         'buy_network_fee' => env('BITCOIN_BUY_NETWORK_FEE', 1),
         'sell_network_fee' => env('BITCOIN_SELL_NETWORK_FEE', 10),
         'airtime_service_fee_rate' => env('AIRTIME_SERVICE_FEE_RATE', 0.02),
-        'use_open_node_exchange_rate' => env('USE_OPENNODE_EXCHANGE_RATE', false),
+        'use_open_node_exchange_rate' => filter_var(env('USE_OPENNODE_EXCHANGE_RATE', false), FILTER_VALIDATE_BOOLEAN),
     ],
 ];

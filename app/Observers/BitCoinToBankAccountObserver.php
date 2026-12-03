@@ -11,8 +11,10 @@ class BitCoinToBankAccountObserver
      */
     public function created(BitCoinToBankAccount $bitCoinToBankAccount): void
     {
-            $bitCoinToBankAccount->user_id = auth()->user()->id;
+        if (auth()->check() && !$bitCoinToBankAccount->user_id) {
+            $bitCoinToBankAccount->user_id = auth()->id();
             $bitCoinToBankAccount->save();
+        }
     }
 
     /**

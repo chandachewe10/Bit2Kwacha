@@ -4,8 +4,8 @@
 <head>
     <meta charset="utf-8">
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
-    <title>Privacy Policy & Terms and Conditions - {{ env('APP_NAME') }}</title>
-    <meta content="Privacy Policy and Terms and Conditions for {{ env('APP_NAME') }}." name="description">
+    <title>Privacy Policy & Terms and Conditions - {{ config('app.name') }}</title>
+    <meta content="Privacy Policy and Terms and Conditions for {{ config('app.name') }}." name="description">
 
     <link href="{{ asset('ui/css/assets/img/fav.png') }}" rel="icon" type="image/png">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap"
@@ -205,8 +205,8 @@
     <nav class="navbar">
         <div class="container">
             <a href="{{ url('/') }}" class="logo">
-                <img src="{{ asset('ui/css/assets/img/logo.png') }}" alt="{{ env('APP_NAME') }} Logo">
-                <span>{{ env('APP_NAME') }}</span>
+                <img src="{{ asset('ui/css/assets/img/logo.png') }}" alt="{{ config('app.name') }} Logo">
+                <span>{{ config('app.name') }}</span>
             </a>
         </div>
     </nav>
@@ -356,10 +356,10 @@
     <footer class="footer">
         <div class="footer-content">
             <div class="logo" style="justify-content: center; color: white;">
-                <img src="{{ asset('ui/css/assets/img/logo.png') }}" alt="{{ env('APP_NAME') }} Logo">
-                <span>{{ env('APP_NAME') }}</span>
+                <img src="{{ asset('ui/css/assets/img/logo.png') }}" alt="{{ config('app.name') }} Logo">
+                <span>{{ config('app.name') }}</span>
             </div>
-            <p>&copy; {{ date('Y') }} {{ env('APP_NAME') }}. All Rights Reserved</p>
+            <p>&copy; {{ date('Y') }} {{ config('app.name') }}. All Rights Reserved</p>
             <p style="margin-top: 0.5rem;">
                 <a href="{{ route('terms') }}">Privacy Policy &amp; Terms</a>
             </p>

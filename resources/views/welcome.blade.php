@@ -4,11 +4,11 @@
 <head>
     <meta charset="utf-8">
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
-    <title>{{env('APP_NAME')}} - Instant Bitcoin & Kwacha Exchange</title>
+    <title>{{config('app.name')}} - Instant Bitcoin & Kwacha Exchange</title>
     <meta content="Convert Bitcoin to Kwacha instantly or buy Bitcoin with Kwacha. Fast, secure, no account required."
         name="description">
     <meta name="keywords"
-        content="{{env('APP_NAME')}}, Bitcoin Zambia, Lightning Network, crypto payments, Bitcoin exchange Zambia">
+        content="{{config('app.name')}}, Bitcoin Zambia, Lightning Network, crypto payments, Bitcoin exchange Zambia">
 
     <!-- Favicons -->
     <link href="{{asset('ui/css/assets/img/fav.png')}}" rel="icon" type="image/png">
@@ -19,7 +19,7 @@
     <!-- Open Graph / Facebook / WhatsApp -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="{{url('/')}}">
-    <meta property="og:title" content="{{env('APP_NAME')}} - Instant Bitcoin & Kwacha Exchange">
+    <meta property="og:title" content="{{config('app.name')}} - Instant Bitcoin & Kwacha Exchange">
     <meta property="og:description"
         content="Convert Bitcoin to Kwacha instantly or buy Bitcoin with Kwacha. Fast, secure, no account required.">
     <meta property="og:image" content="{{url(asset('ui/css/assets/img/logo.png'))}}">
@@ -27,12 +27,12 @@
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:type" content="image/png">
-    <meta property="og:site_name" content="{{env('APP_NAME')}}">
+    <meta property="og:site_name" content="{{config('app.name')}}">
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:url" content="{{url('/')}}">
-    <meta name="twitter:title" content="{{env('APP_NAME')}} - Instant Bitcoin & Kwacha Exchange">
+    <meta name="twitter:title" content="{{config('app.name')}} - Instant Bitcoin & Kwacha Exchange">
     <meta name="twitter:description"
         content="Convert Bitcoin to Kwacha instantly or buy Bitcoin with Kwacha. Fast, secure, no account required.">
     <meta name="twitter:image" content="{{url(asset('ui/css/assets/img/logo.png'))}}">
@@ -606,8 +606,8 @@
     <nav class="navbar">
         <div class="container">
             <a href="/" class="logo">
-                <img src="{{asset('ui/css/assets/img/logo.png')}}" alt="{{env('APP_NAME')}} Logo">
-                <span>{{env('APP_NAME')}}</span>
+                <img src="{{asset('ui/css/assets/img/logo.png')}}" alt="{{config('app.name')}} Logo">
+                <span>{{config('app.name')}}</span>
             </a>
         </div>
     </nav>
@@ -615,7 +615,7 @@
     <!-- Hero Section -->
     <section class="hero">
         <div class="container">
-            <img src="{{asset('ui/css/assets/img/logo.png')}}" alt="{{env('APP_NAME')}} App Icon" class="hero-icon">
+            <img src="{{asset('ui/css/assets/img/logo.png')}}" alt="{{config('app.name')}} App Icon" class="hero-icon">
             <h1>Instant Bitcoin ↔ Kwacha Exchange</h1>
             <p>Convert between Bitcoin and Kwacha instantly. Fast, secure, no account required.</p>
             <a href="https://play.google.com/store/apps/details?id=com.bit2kwacha.mobile"
@@ -659,15 +659,16 @@
                     <div class="form-group">
                         <label class="form-label">Phone Number</label>
                         <input type="tel" name="phone" id="buy-phone" class="form-control" placeholder="09XXXXXXXX"
-                            required>
-
+                            required oninput="scheduleRecipientLookup('buy')" onblur="lookupRecipient('buy')">
+                        <small id="buy-phone-status"
+                            style="color: var(--text-gray); font-size: 0.85rem; margin-top: 0.25rem; display: block;"></small>
                     </div>
 
                     <div class="form-group">
                         <label class="form-label">Amount in Kwacha (ZMW)</label>
                         <div class="input-wrapper">
                             <input type="number" id="buy-amount" name="amount_kwacha" class="form-control"
-                                placeholder="Enter amount" min="20" step="0.01" required oninput="calculateBuy()">
+                                placeholder="Enter amount" min="1" step="0.01" required oninput="calculateBuy()">
                             <span class="input-suffix">ZMW</span>
                         </div>
                     </div>
@@ -711,7 +712,7 @@
                     <div class="info-badge">
                         <i class="bi bi-info-circle"></i>
                         <span>Rate: 1 ZMW = ~{{ number_format(1 / config('services.bitcoin.conversion_rate'), 2) }} SATS
-                            | Min: 20 ZMW</span>
+                            | Min: 1 ZMW</span>
                     </div>
 
                     <input type="hidden" name="total_amount" id="buy-total">
@@ -737,10 +738,11 @@
                 <form id="sell-form" onsubmit="handleSell(event)">
                     <div class="form-group">
                         <label class="form-label">Mobile Money Number</label>
-                        <input type="tel" name="phone" class="form-control" placeholder="09XXXXXXXX" required>
-                        <small
+                        <input type="tel" name="phone" id="sell-phone" class="form-control" placeholder="09XXXXXXXX" required
+                            oninput="scheduleRecipientLookup('sell')" onblur="lookupRecipient('sell')">
+                        <small id="sell-phone-status"
                             style="color: var(--text-gray); font-size: 0.875rem; margin-top: 0.25rem; display: block;">
-                            Phone number to recieve the mobile money payments
+                            Phone number to receive the mobile money payment (MTN, Airtel, or Zamtel)
                         </small>
                     </div>
 
@@ -925,10 +927,10 @@
     <footer class="footer">
         <div class="footer-content">
             <div class="logo" style="justify-content: center; color: white;">
-                <img src="{{asset('ui/css/assets/img/logo.png')}}" alt="{{env('APP_NAME')}} Logo">
-                <span>{{env('APP_NAME')}}</span>
+                <img src="{{asset('ui/css/assets/img/logo.png')}}" alt="{{config('app.name')}} Logo">
+                <span>{{config('app.name')}}</span>
             </div>
-            <p>&copy; {{ date('Y') }} {{env('APP_NAME')}}. All Rights Reserved</p>
+            <p>&copy; {{ date('Y') }} {{config('app.name')}}. All Rights Reserved</p>
             <p style="margin-top: 0.5rem;">
                 <a href="{{ route('terms') }}">Privacy Policy &amp; Terms</a>
             </p>
@@ -969,7 +971,7 @@
                     // Recalculate if user has already entered amounts
                     const buyAmount = document.getElementById('buy-amount').value;
                     const sellAmount = document.getElementById('sell-sats').value;
-                    if (buyAmount && parseFloat(buyAmount) >= 20) {
+                    if (buyAmount && parseFloat(buyAmount) >= 1) {
                         calculateBuy();
                     }
                     if (sellAmount && parseFloat(sellAmount) >= 500) {
@@ -990,7 +992,7 @@
 
         // Update rate display with live rates
         function updateRateDisplay() {
-            const buyRateText = `Rate: 1 ZMW = ~${(1 / liveConversionRate).toFixed(2)} SATS | Min: 20 ZMW`;
+            const buyRateText = `Rate: 1 ZMW = ~${(1 / liveConversionRate).toFixed(2)} SATS | Min: 1 ZMW`;
             const sellRateText = `Rate: 1 SAT = ${liveConversionRate.toFixed(4)} ZMW | Min: 500 SATS`;
             const airtimeRateText = `Rate: 1 SAT = ${liveConversionRate.toFixed(4)} ZMW | Min: 5 ZMW | Max: 1,000 ZMW`;
 
@@ -1009,6 +1011,102 @@
             }
         }
 
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function normalizeZambianPhone(rawPhone) {
+            const digits = String(rawPhone || '').replace(/[^0-9]/g, '');
+            let local = null;
+
+            if (digits.length === 12 && digits.startsWith('260')) {
+                local = '0' + digits.slice(3);
+            } else if (digits.length === 13 && digits.startsWith('2600')) {
+                local = digits.slice(3);
+            } else if (digits.length === 10 && digits.startsWith('0')) {
+                local = digits;
+            } else if (digits.length === 9 && /^[579]/.test(digits)) {
+                local = '0' + digits;
+            }
+
+            if (!local || !/^0[579]\d{8}$/.test(local)) {
+                return null;
+            }
+
+            const prefix = local.slice(0, 3);
+            let operator = null;
+            if (['056', '076', '096'].includes(prefix)) {
+                operator = 'mtn';
+            } else if (['057', '077', '097'].includes(prefix)) {
+                operator = 'airtel';
+            } else if (['055', '075', '095'].includes(prefix)) {
+                operator = 'zamtel';
+            }
+
+            if (!operator) {
+                return null;
+            }
+
+            return { phone: local, operator };
+        }
+
+        const recipientLookupTimers = {};
+        function scheduleRecipientLookup(kind) {
+            clearTimeout(recipientLookupTimers[kind]);
+            recipientLookupTimers[kind] = setTimeout(() => lookupRecipient(kind), 400);
+        }
+
+        async function lookupRecipient(kind) {
+            const input = document.getElementById(kind + '-phone');
+            const statusEl = document.getElementById(kind + '-phone-status');
+            if (!input || !statusEl) return;
+
+            const raw = input.value.trim();
+            if (!raw) {
+                statusEl.textContent = kind === 'sell'
+                    ? 'Phone number to receive the mobile money payment (MTN, Airtel, or Zamtel)'
+                    : '';
+                statusEl.style.color = 'var(--text-gray)';
+                return;
+            }
+
+            const normalized = normalizeZambianPhone(raw);
+            if (!normalized) {
+                statusEl.textContent = 'Enter a valid Zambian MTN (056/076/096), Airtel (057/077/097), or Zamtel (055/075/095) number.';
+                statusEl.style.color = '#ef4444';
+                return;
+            }
+
+            statusEl.textContent = 'Checking ' + normalized.operator.toUpperCase() + ' account name...';
+            statusEl.style.color = 'var(--text-gray)';
+
+            try {
+                const res = await fetch('/api/resolve-mobile-money', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify(normalized)
+                });
+                const payload = await res.json();
+                if (res.ok && payload.status === 'success' && payload.data && (payload.data.account_name || payload.data.accountName)) {
+                    statusEl.textContent = normalized.operator.toUpperCase() + ': ' + (payload.data.account_name || payload.data.accountName);
+                    statusEl.style.color = '#10b981';
+                } else {
+                    statusEl.textContent = payload.message || 'Mobile money account could not be verified.';
+                    statusEl.style.color = '#ef4444';
+                }
+            } catch (_) {
+                statusEl.textContent = '';
+            }
+        }
+
         // Fetch and display current balance
         async function fetchBalance() {
             try {
@@ -1018,32 +1116,23 @@
                 const balanceText = document.getElementById('balance-text');
 
                 if (result.status === 'success') {
-                    const balanceBtc = result.balance_btc || 0;
-                    const balanceSats = Math.round(result.balance_sats || 0);
-
-                    balanceText.innerHTML = `Available Balance: <strong>${balanceBtc.toFixed(8)} BTC</strong> (${balanceSats.toLocaleString()} SATS)`;
-                    balanceText.style.color = '#10b981';
-
-                    // Log raw response for debugging
-                    console.log('Balance fetched successfully:', {
-                        balance_btc: balanceBtc,
-                        balance_sats: balanceSats,
-                        raw_response: result.raw_response
-                    });
-                } else {
-                    balanceText.innerHTML = `Balance: <strong>Error loading balance</strong> - ${result.message || 'Unknown error'}`;
-                    balanceText.style.color = '#ef4444';
-
-                    // Log error for debugging
-                    console.error('Balance fetch error:', result);
-                    if (result.raw_response) {
-                        console.error('Raw API response:', result.raw_response);
+                    if (result.balance_check_skipped) {
+                        balanceText.textContent = 'Live provider balance check is currently disabled.';
+                        balanceText.style.color = 'var(--text-gray)';
+                        return;
                     }
+                    const balanceBtc = Number(result.balance_btc || 0);
+                    const balanceSats = Math.round(Number(result.balance_sats || 0));
+
+                    balanceText.innerHTML = `Available Balance: <strong>${escapeHtml(balanceBtc.toFixed(8))} BTC</strong> (${escapeHtml(balanceSats.toLocaleString())} SATS)`;
+                    balanceText.style.color = '#10b981';
+                } else {
+                    balanceText.innerHTML = `Balance: <strong>Error loading balance</strong> - ${escapeHtml(result.message || 'Unknown error')}`;
+                    balanceText.style.color = '#ef4444';
                 }
             } catch (error) {
-                console.error('Error fetching balance:', error);
                 const balanceText = document.getElementById('balance-text');
-                balanceText.innerHTML = `Balance: <strong>Error loading balance</strong> - ${error.message}`;
+                balanceText.innerHTML = `Balance: <strong>Error loading balance</strong> - ${escapeHtml(error.message)}`;
                 balanceText.style.color = '#ef4444';
             }
         }
@@ -1074,7 +1163,7 @@
         function calculateBuy() {
             const amountKwacha = parseFloat(document.getElementById('buy-amount').value) || 0;
 
-            if (amountKwacha < 20) {
+            if (amountKwacha < 1) {
                 document.getElementById('buy-calc').style.display = 'none';
                 return;
             }
@@ -1176,8 +1265,8 @@
 
             // Ensure all hidden fields are set
             const amountKwacha = document.getElementById('buy-amount').value;
-            if (!amountKwacha || parseFloat(amountKwacha) < 20) {
-                showErrorModal('Validation Error', 'Please enter an amount of at least 20 ZMW');
+            if (!amountKwacha || parseFloat(amountKwacha) < 1) {
+                showErrorModal('Validation Error', 'Please enter an amount of at least 1 ZMW');
                 return;
             }
 
@@ -1506,9 +1595,9 @@
                     <div style="width: 60px; height: 60px; background: #ef4444; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 1rem;">
                         <i class="bi bi-x-circle-fill" style="font-size: 2rem; color: white;"></i>
                     </div>
-                    <h4 style="color: #ef4444; margin-bottom: 1rem;">${title}</h4>
+                    <h4 style="color: #ef4444; margin-bottom: 1rem;">${escapeHtml(title)}</h4>
                     <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 0.5rem; padding: 1rem; margin-top: 1rem; text-align: left;">
-                        <p style="color: #991b1b; margin: 0; font-size: 0.9rem; word-break: break-word;">${details}</p>
+                        <p style="color: #991b1b; margin: 0; font-size: 0.9rem; word-break: break-word;">${escapeHtml(details)}</p>
                     </div>
                     <button onclick="closeModal()" class="btn-primary" style="margin-top: 1.5rem; background: #ef4444;">
                         Close
@@ -1523,37 +1612,40 @@
         function showInvoiceModal(data) {
             const modal = document.getElementById('invoiceModal');
             const modalBody = document.getElementById('modalBody');
+            const sellPhone = document.querySelector('#sell-form [name="phone"]').value;
+            const qrPath = encodeURIComponent(data.qr_code_path || '');
+            const bolt11 = String(data.bolt11 || '');
 
             modalBody.innerHTML = `
                 <div class="success-icon">
                     <i class="bi bi-check-circle-fill"></i>
-            </div>
+                </div>
                 <h4 style="text-align: center; margin-bottom: 1rem;">Invoice Generated Successfully!</h4>
                 <p style="text-align: center; color: var(--text-gray); margin-bottom: 1.5rem;">
-                    Scan the QR code with your Lightning wallet to pay. You'll receive ${data.amount_kwacha} ZMW to ${document.querySelector('#sell-form [name="phone"]').value}
+                    Scan the QR code with your Lightning wallet to pay. You'll receive ${escapeHtml(data.amount_kwacha)} ZMW to ${escapeHtml(sellPhone)}
                 </p>
                 <div class="qr-code-container">
-                    <img src="${window.location.protocol}//${window.location.host}/images/qrcodes/${data.qr_code_path}" alt="Lightning Invoice QR Code">
-        </div>
-                <a href="lightning:${encodeURIComponent(data.bolt11)}" class="btn-primary" style="display: block; text-align: center; text-decoration: none; margin-bottom: 1rem;" onclick="event.preventDefault(); openInWallet(${JSON.stringify(data.bolt11)})">
+                    <img src="${window.location.protocol}//${window.location.host}/images/qrcodes/${qrPath}" alt="Lightning Invoice QR Code">
+                </div>
+                <a href="lightning:${encodeURIComponent(bolt11)}" class="btn-primary" style="display: block; text-align: center; text-decoration: none; margin-bottom: 1rem;" onclick="event.preventDefault(); openInWallet(${escapeHtml(JSON.stringify(bolt11))})">
                     <i class="bi bi-wallet2"></i> Open in Bitcoin App
                 </a>
                 <div>
                     <label style="font-weight: 600; margin-bottom: 0.5rem; display: block;">Lightning Invoice:</label>
-                    <div class="invoice-address" id="invoiceAddress">${data.bolt11}</div>
+                    <div class="invoice-address" id="invoiceAddress">${escapeHtml(bolt11)}</div>
                     <button class="copy-btn" onclick="copyInvoice(this)">
                         <i class="bi bi-clipboard"></i> Copy Invoice
                     </button>
-            </div>
+                </div>
                 <div style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
                     <p style="font-size: 0.875rem; color: var(--text-gray); text-align: center;">
-                        <i class="bi bi-info-circle"></i> This invoice expires in 10 minutes. After payment, you'll receive ${data.amount_kwacha} ZMW to your mobile money.
+                        <i class="bi bi-info-circle"></i> This invoice expires in 10 minutes. After payment, you'll receive ${escapeHtml(data.amount_kwacha)} ZMW to your mobile money.
                     </p>
-        </div>
+                </div>
             `;
 
             modal.classList.add('active');
-            promptOpenWallet(data.bolt11);
+            promptOpenWallet(bolt11);
         }
 
         // Show airtime invoice modal
@@ -1561,6 +1653,7 @@
             const modal = document.getElementById('invoiceModal');
             const modalBody = document.getElementById('modalBody');
             const phone = document.querySelector('#airtime-form [name="phone"]').value;
+            const bolt11 = String(data.bolt11 || '');
 
             modalBody.innerHTML = `
                 <div class="success-icon">
@@ -1568,15 +1661,15 @@
                 </div>
                 <h4 style="text-align: center; margin-bottom: 1rem;">Airtime Invoice Generated!</h4>
                 <p style="text-align: center; color: var(--text-gray); margin-bottom: 1.5rem;">
-                    Scan the QR code with your Lightning wallet to pay. You'll receive ${data.amount_kwacha} ZMW airtime on ${phone}
+                    Scan the QR code with your Lightning wallet to pay. You'll receive ${escapeHtml(data.amount_kwacha)} ZMW airtime on ${escapeHtml(phone)}
                 </p>
-                ${data.qr_code_url ? `<div class="qr-code-container"><img src="${data.qr_code_url}" alt="Lightning Invoice QR Code"></div>` : ''}
-                <a href="lightning:${encodeURIComponent(data.bolt11)}" class="btn-primary" style="display: block; text-align: center; text-decoration: none; margin-bottom: 1rem;" onclick="event.preventDefault(); openInWallet(${JSON.stringify(data.bolt11)})">
+                ${data.qr_code_url ? `<div class="qr-code-container"><img src="${escapeHtml(data.qr_code_url)}" alt="Lightning Invoice QR Code"></div>` : ''}
+                <a href="lightning:${encodeURIComponent(bolt11)}" class="btn-primary" style="display: block; text-align: center; text-decoration: none; margin-bottom: 1rem;" onclick="event.preventDefault(); openInWallet(${escapeHtml(JSON.stringify(bolt11))})">
                     <i class="bi bi-wallet2"></i> Open in Bitcoin App
                 </a>
                 <div>
                     <label style="font-weight: 600; margin-bottom: 0.5rem; display: block;">Lightning Invoice:</label>
-                    <div class="invoice-address" id="invoiceAddress">${data.bolt11}</div>
+                    <div class="invoice-address" id="invoiceAddress">${escapeHtml(bolt11)}</div>
                     <button class="copy-btn" onclick="copyInvoice(this)">
                         <i class="bi bi-clipboard"></i> Copy Invoice
                     </button>
@@ -1589,7 +1682,7 @@
             `;
 
             modal.classList.add('active');
-            promptOpenWallet(data.bolt11);
+            promptOpenWallet(bolt11);
         }
 
         // Close modal

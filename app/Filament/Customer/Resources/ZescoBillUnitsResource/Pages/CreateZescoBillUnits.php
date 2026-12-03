@@ -17,8 +17,6 @@ class CreateZescoBillUnits extends CreateRecord
 
     protected function handleRecordCreation(array $data): \Illuminate\Database\Eloquent\Model
     {
-        
-        // dd($data);
         $response = Http::withHeaders([
             'X-Api-Key' => config('services.lnbits.x-api-key'),
             'Content-Type' => 'application/json',

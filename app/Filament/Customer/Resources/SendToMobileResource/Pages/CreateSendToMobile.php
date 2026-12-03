@@ -28,10 +28,10 @@ class CreateSendToMobile extends CreateRecord
                 'amount' => $data['total_sats'],
                 'description' => 'BitCoin to Mobile Money',
                 'customer_name' => auth()->user()->name,
-                'customer_name' => auth()->user()->email,
+                'customer_email' => auth()->user()->email,
                 'order_id' => '',
                 'callback_url' => config('services.opennode.mobile_money'),
-                'success_url' => env('APP_URL') . '/customer',
+                'success_url' => rtrim((string) config('app.url'), '/') . '/customer',
                 'auto_settle' => true,
                 'split_to_btc_bps' => 0,
                 'ttl' => 10,
@@ -45,9 +45,8 @@ class CreateSendToMobile extends CreateRecord
 
             if ($response->successful()) {
 
-                Log::info('Opennode Received For BitCoin To Mobile Money:', $response->json());
-
-                $json = $response->json()['data'];
+                $json = $response->json()['data'] ?? [];
+                Log::info('OpenNode charge created for Bitcoin to Mobile Money', ['checking_id' => $json['id'] ?? null]);
 
 
                 $bolt11 = $json['lightning_invoice']['payreq'] ?? null;

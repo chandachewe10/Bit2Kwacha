@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\LogSanitizer;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -70,7 +71,7 @@ class AfricasTalkingService
             if (!$response->successful()) {
                 Log::error('Africa\'s Talking airtime API error', [
                     'status' => $response->status(),
-                    'body' => $data,
+                    'idempotency_key' => $idempotencyKey,
                 ]);
 
                 return [
@@ -85,7 +86,11 @@ class AfricasTalkingService
             $status = $recipientResponse['status'] ?? null;
 
             if ($errorMessage !== 'None' || ($status && strtolower($status) !== 'sent')) {
-                Log::error('Africa\'s Talking airtime delivery failed', $data);
+                Log::error('Africa\'s Talking airtime delivery failed', [
+                    'idempotency_key' => $idempotencyKey,
+                    'phone' => LogSanitizer::maskPhone($formattedPhone),
+                    'status' => $status,
+                ]);
 
                 return [
                     'success' => false,
@@ -94,7 +99,11 @@ class AfricasTalkingService
                 ];
             }
 
-            Log::info('Africa\'s Talking airtime sent successfully', $data);
+            Log::info('Africa\'s Talking airtime sent successfully', [
+                'idempotency_key' => $idempotencyKey,
+                'phone' => LogSanitizer::maskPhone($formattedPhone),
+                'request_id' => $recipientResponse['requestId'] ?? null,
+            ]);
 
             return [
                 'success' => true,

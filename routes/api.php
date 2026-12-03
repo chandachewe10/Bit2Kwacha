@@ -1,33 +1,55 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AirtimeController;
 use App\Http\Controllers\API\OPENNODE\ConfirmBitCoinToAirtimeController;
 use App\Http\Controllers\API\OPENNODE\ConfirmBitCoinToBankController;
 use App\Http\Controllers\API\OPENNODE\ConfirmBitCoinToMobileController;
-use App\Http\Controllers\Lenco\ConfirmMobileToBitcoinController;
-use App\Http\Controllers\Lenco\MobileMoneyController;
 use App\Http\Controllers\ExchangeRateController;
-use App\Http\Controllers\SellBitcoinController;
-use App\Http\Controllers\AirtimeController;
+use App\Http\Controllers\Lenco\ConfirmMobileToBitcoinController;
+use App\Http\Controllers\Lenco\LencoWebhookController;
+use App\Http\Controllers\Lenco\MobileMoneyController;
 use App\Http\Controllers\Lenco\PaymentController;
+use App\Http\Controllers\SellBitcoinController;
 use App\Http\Middleware\ResolveZambianMobileMoneyRecipient;
+use Illuminate\Support\Facades\Route;
 
 // Webhook routes (OpenNode callbacks)
-Route::post('/confirm-bitcoin-to-bank', [ConfirmBitCoinToBankController::class, 'confirmBitCoinToBankPayments']);
-Route::post('/confirm-bitcoin-to-mobile', [ConfirmBitCoinToMobileController::class, 'confirmBitCoinToMobileMoneyPayments']);
-Route::post('/confirm-bitcoin-to-airtime', [ConfirmBitCoinToAirtimeController::class, 'confirmBitCoinToAirtimePayments']);
-Route::post('/confirm-mobile-to-bitcoin', [ConfirmMobileToBitcoinController::class, 'confirmMobileToBitcoinPayments']);
+Route::post('/confirm-bitcoin-to-bank', [ConfirmBitCoinToBankController::class, 'confirmBitCoinToBankPayments'])
+    ->middleware('throttle:120,1');
+Route::post('/confirm-bitcoin-to-mobile', [ConfirmBitCoinToMobileController::class, 'confirmBitCoinToMobileMoneyPayments'])
+    ->middleware('throttle:120,1');
+Route::post('/confirm-bitcoin-to-airtime', [ConfirmBitCoinToAirtimeController::class, 'confirmBitCoinToAirtimePayments'])
+    ->middleware('throttle:120,1');
+Route::post('/confirm-mobile-to-bitcoin', [ConfirmMobileToBitcoinController::class, 'confirmMobileToBitcoinPayments'])
+    ->middleware('throttle:120,1');
+
+// Webhook route (Lenco callbacks)
+Route::post('/lenco/webhook', [LencoWebhookController::class, 'handle'])
+    ->middleware('throttle:120,1')
+    ->name('api.lenco.webhook');
 
 // Mobile App API Routes
-Route::get('/exchange-rates', [ExchangeRateController::class, 'getRates'])->name('api.exchange.rates');
-Route::post('/check-balance', [ExchangeRateController::class, 'checkBalance'])->name('api.check.balance');
-Route::get('/get-balance', [ExchangeRateController::class, 'getBalance'])->name('api.get.balance');
+Route::get('/exchange-rates', [ExchangeRateController::class, 'getRates'])
+    ->middleware('throttle:60,1')
+    ->name('api.exchange.rates');
+Route::post('/check-balance', [ExchangeRateController::class, 'checkBalance'])
+    ->middleware('throttle:30,1')
+    ->name('api.check.balance');
+Route::get('/get-balance', [ExchangeRateController::class, 'getBalance'])
+    ->middleware('throttle:30,1')
+    ->name('api.get.balance');
 Route::post('/resolve-mobile-money', [MobileMoneyController::class, 'resolve'])
     ->middleware('throttle:10,1')
     ->name('api.resolve.mobile.money');
-Route::post('/check-lenco-balance', [SellBitcoinController::class, 'checkFloat'])->name('api.check.lenco.balance');
+Route::post('/check-lenco-balance', [SellBitcoinController::class, 'checkFloat'])
+    ->middleware('throttle:30,1')
+    ->name('api.check.lenco.balance');
 Route::post('/generate-invoice', [SellBitcoinController::class, 'generateInvoice'])
-    ->middleware(ResolveZambianMobileMoneyRecipient::class)
+    ->middleware([ResolveZambianMobileMoneyRecipient::class, 'throttle:20,1'])
     ->name('api.generate.invoice');
-Route::post('/generate-airtime-invoice', [AirtimeController::class, 'generateInvoice'])->name('api.generate.airtime.invoice');
-Route::post('/complete-subscription', [PaymentController::class, 'completeSubscription'])->name('api.complete.subscription');
+Route::post('/generate-airtime-invoice', [AirtimeController::class, 'generateInvoice'])
+    ->middleware('throttle:20,1')
+    ->name('api.generate.airtime.invoice');
+Route::post('/complete-subscription', [PaymentController::class, 'completeSubscription'])
+    ->middleware('throttle:20,1')
+    ->name('api.complete.subscription');

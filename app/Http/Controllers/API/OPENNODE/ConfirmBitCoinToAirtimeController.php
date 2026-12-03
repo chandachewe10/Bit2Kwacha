@@ -5,32 +5,84 @@ namespace App\Http\Controllers\API\OPENNODE;
 use App\Http\Controllers\Controller;
 use App\Models\AirtimePurchase;
 use App\Services\AfricasTalkingService;
+use App\Services\OpenNodeWebhookVerifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class ConfirmBitCoinToAirtimeController extends Controller
 {
-    public function confirmBitCoinToAirtimePayments(Request $request, AfricasTalkingService $africasTalking)
-    {
+    public function confirmBitCoinToAirtimePayments(
+        Request $request,
+        AfricasTalkingService $africasTalking,
+        OpenNodeWebhookVerifier $verifier
+    ) {
+        if (!$verifier->verifyCharge($request)) {
+            Log::warning('Rejected OpenNode airtime webhook due to invalid signature', [
+                'checking_id' => $request->input('id'),
+                'ip' => $request->ip(),
+            ]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Invalid webhook signature',
+            ], 401);
+        }
+
         try {
-            Log::info('OPENNODE Airtime Webhook Raw:', $request->all());
-
             $data = $request->all();
+            $checkingId = (string) ($data['id'] ?? '');
+            $status = (string) ($data['status'] ?? '');
 
-            if (empty($data['id'])) {
-                throw new \Exception('Missing id (checking_id)');
+            Log::info('Verified OpenNode airtime webhook received', [
+                'checking_id' => $checkingId,
+                'status' => $status,
+            ]);
+
+            if ($checkingId === '') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Missing checking_id',
+                ], 400);
             }
 
-            $payment = AirtimePurchase::where('checking_id', $data['id'])->first();
+            $isPaid = ($status === 'paid');
 
-            if (!$payment) {
-                $status = $data['status'] ?? null;
+            $outcome = DB::transaction(function () use ($checkingId, $isPaid, $status) {
+                $payment = AirtimePurchase::where('checking_id', $checkingId)
+                    ->lockForUpdate()
+                    ->first();
 
-                if ($status !== 'paid') {
+                if (!$payment) {
+                    return ['state' => 'not_found'];
+                }
+
+                if ($payment->payment_status === 'paid' && in_array($payment->airtime_status, ['processing', 'sent'], true)) {
+                    return ['state' => 'already_processed', 'payment' => $payment];
+                }
+
+                if (!$isPaid) {
+                    if ($payment->payment_status !== 'paid' && in_array($status, ['expired', 'underpaid'], true)) {
+                        $payment->update(['payment_status' => $status]);
+                    }
+
+                    return ['state' => 'not_paid', 'payment' => $payment];
+                }
+
+                $payment->update([
+                    'payment_status' => 'paid',
+                    'paid_at' => $payment->paid_at ?: now(),
+                    'airtime_status' => 'processing',
+                ]);
+
+                return ['state' => 'ready_to_send', 'payment' => $payment];
+            });
+
+            if ($outcome['state'] === 'not_found') {
+                if (!$isPaid) {
                     Log::info('Airtime webhook for unknown charge (non-paid), ignoring', [
-                        'checking_id' => $data['id'],
+                        'checking_id' => $checkingId,
                         'status' => $status,
-                        'order_id' => $data['order_id'] ?? null,
                     ]);
 
                     return response()->json([
@@ -40,8 +92,7 @@ class ConfirmBitCoinToAirtimeController extends Controller
                 }
 
                 Log::error('Paid airtime webhook with no matching purchase', [
-                    'checking_id' => $data['id'],
-                    'order_id' => $data['order_id'] ?? null,
+                    'checking_id' => $checkingId,
                 ]);
 
                 return response()->json([
@@ -50,11 +101,9 @@ class ConfirmBitCoinToAirtimeController extends Controller
                 ], 400);
             }
 
-            $isPaid = isset($data['status']) && $data['status'] === 'paid';
-
-            if ($payment->payment_status === 'paid' && $payment->airtime_status === 'sent') {
+            if ($outcome['state'] === 'already_processed') {
                 Log::info('Airtime payment already processed, ignoring duplicate webhook', [
-                    'id' => $data['id'],
+                    'checking_id' => $checkingId,
                 ]);
 
                 return response()->json([
@@ -63,12 +112,10 @@ class ConfirmBitCoinToAirtimeController extends Controller
                 ]);
             }
 
-            $payment->update([
-                'payment_status' => $isPaid ? 'paid' : 'pending',
-                'paid_at' => $isPaid ? now() : null,
-            ]);
+            /** @var AirtimePurchase $payment */
+            $payment = $outcome['payment'];
 
-            if ($isPaid && $payment->airtime_status !== 'sent') {
+            if ($outcome['state'] === 'ready_to_send') {
                 $idempotencyKey = 'airtime-' . $payment->id . '-' . $payment->checking_id;
 
                 $result = $africasTalking->sendAirtime(
@@ -94,16 +141,23 @@ class ConfirmBitCoinToAirtimeController extends Controller
                 }
             }
 
+            $fresh = $payment->fresh();
+
             return response()->json([
                 'status' => 'success',
-                'payment' => $payment->fresh(),
+                'checking_id' => $checkingId,
+                'payment_status' => $fresh->payment_status,
+                'airtime_status' => $fresh->airtime_status,
             ]);
         } catch (\Throwable $e) {
-            Log::error('Airtime webhook error:', ['message' => $e->getMessage()]);
+            Log::error('Airtime webhook error', [
+                'checking_id' => $request->input('id'),
+                'message' => $e->getMessage(),
+            ]);
 
             return response()->json([
                 'status' => 'error',
-                'message' => $e->getMessage(),
+                'message' => 'Failed to process webhook.',
             ], 500);
         }
     }
