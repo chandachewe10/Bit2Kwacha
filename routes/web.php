@@ -28,7 +28,7 @@ $prepareBuyCheckout = function (
 ) {
     $validated = $request->validate([
         'phone' => ['required', 'string', 'max:20'],
-        'amount_kwacha' => ['required', 'numeric', 'min:20'],
+        'amount_kwacha' => ['required', 'numeric', 'min:1'],
         'name' => ['nullable', 'string', 'max:120'],
         'email' => ['nullable', 'email', 'max:150'],
         'type' => ['nullable', 'in:buy'],

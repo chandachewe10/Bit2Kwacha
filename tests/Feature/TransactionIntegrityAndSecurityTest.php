@@ -274,6 +274,78 @@ class TransactionIntegrityAndSecurityTest extends TestCase
         $this->assertNull($disallowed->headers->get('Access-Control-Allow-Origin'));
     }
 
+    public function test_minimum_buy_bitcoin_amount_is_1_zmw_and_below_1_zmw_is_rejected(): void
+    {
+        Http::fake([
+            'https://api.lenco.co/access/v2/resolve/mobile-money' => Http::response([
+                'status' => true,
+                'data' => [
+                    'accountName' => 'ALICE ZULU',
+                    'phone' => '0961234567',
+                    'operator' => 'mtn',
+                    'country' => 'zm',
+                ],
+            ], 200),
+            'https://api.lenco.co/access/v2/collections/status/*' => Http::response([
+                'status' => true,
+                'data' => [
+                    'id' => 'col-k1',
+                    'reference' => 'b2k-k1-ref',
+                    'status' => 'successful',
+                    'currency' => 'ZMW',
+                    'amount' => '2.05',
+                ],
+            ], 200),
+            'https://api.opennode.com/v2/lnurl-withdrawal' => Http::response([
+                'data' => [
+                    'id' => 'wd-opennode-k1',
+                    'lnurl' => 'lnurl1dp68gurn8ghj7mrww4exctnxv96xxmmf',
+                ],
+            ], 200),
+        ]);
+
+        // Below K1 must be rejected
+        $this->postJson('/subscription/payment', [
+            'phone' => '0961234567',
+            'amount_kwacha' => 0.50,
+        ])->assertStatus(422);
+
+        // Exactly K1 must succeed
+        $checkoutRes = $this->post('/subscription/payment', [
+            'phone' => '0961234567',
+            'amount_kwacha' => 1,
+        ]);
+        $checkoutRes->assertRedirect(route('subscription.lenco'));
+
+        $checkoutSession = session('pending_transaction_data');
+        $this->assertNotNull($checkoutSession);
+        $this->assertEquals(1.0, $checkoutSession['amount_kwacha']);
+        $this->assertEquals(2.05, $checkoutSession['total_amount']);
+
+        $checkoutSession['reference'] = 'b2k-k1-ref';
+        session(['pending_transaction_data' => $checkoutSession]);
+
+        $completeRes = $this->postJson('/complete-subscription', [
+            'reference' => 'b2k-k1-ref',
+        ]);
+        $completeRes->assertStatus(200)
+            ->assertJson(['status' => 'success']);
+
+        if ($qrPath = $completeRes->json('qr_code_path')) {
+            $this->createdQrFiles[] = public_path('images/qrcodes/' . $qrPath);
+        }
+
+        $record = MobileToBitcoin::where('external_id', 'b2k-k1-ref')->first();
+        $this->assertNotNull($record);
+        $this->assertSame(43, (int) $record->amount_sats);
+
+        Http::assertSent(function ($req) {
+            return str_contains($req->url(), '/lnurl-withdrawal')
+                && $req['min_amt'] === 43
+                && $req['max_amt'] === 43;
+        });
+    }
+
     public function test_log_sanitizer_masks_phones_and_redacts_secrets(): void
     {
         $this->assertSame('096****567', LogSanitizer::maskPhone('0961234567'));

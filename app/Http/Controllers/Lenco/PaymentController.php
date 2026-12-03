@@ -107,7 +107,7 @@ class PaymentController extends Controller
                 }
 
                 $verifiedTotalZmw = (float) ($collection['amount'] ?? 0);
-                if ($verifiedTotalZmw < 20) {
+                if ($verifiedTotalZmw < 1) {
                     return response()->json([
                         'status' => 'error',
                         'message' => 'Verified payment amount is below the minimum purchase limit.',
@@ -131,7 +131,7 @@ class PaymentController extends Controller
                 }
 
                 $calculated = $pricing->calculateBuyFromVerifiedTotal($verifiedTotalZmw);
-                if ($calculated['amount_sats'] < 50) {
+                if ($calculated['amount_sats'] < 1) {
                     return response()->json([
                         'status' => 'error',
                         'message' => 'Calculated satoshi amount is below minimum withdrawal limit.',
@@ -170,7 +170,7 @@ class PaymentController extends Controller
                     'Authorization' => 'Bearer ' . $withdrawalApiKey,
                     'Content-Type' => 'application/json',
                 ])->timeout(15)->post(OpenNodeService::withdrawalUrl('/lnurl-withdrawal'), [
-                    'min_amt' => 50,
+                    'min_amt' => max(1, min(50, (int) $calculated['amount_sats'])),
                     'max_amt' => (int) $calculated['amount_sats'],
                     'callback_url' => $withdrawalCallback,
                     'external_id' => $reference,

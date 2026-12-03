@@ -668,7 +668,7 @@
                         <label class="form-label">Amount in Kwacha (ZMW)</label>
                         <div class="input-wrapper">
                             <input type="number" id="buy-amount" name="amount_kwacha" class="form-control"
-                                placeholder="Enter amount" min="20" step="0.01" required oninput="calculateBuy()">
+                                placeholder="Enter amount" min="1" step="0.01" required oninput="calculateBuy()">
                             <span class="input-suffix">ZMW</span>
                         </div>
                     </div>
@@ -712,7 +712,7 @@
                     <div class="info-badge">
                         <i class="bi bi-info-circle"></i>
                         <span>Rate: 1 ZMW = ~{{ number_format(1 / config('services.bitcoin.conversion_rate'), 2) }} SATS
-                            | Min: 20 ZMW</span>
+                            | Min: 1 ZMW</span>
                     </div>
 
                     <input type="hidden" name="total_amount" id="buy-total">
@@ -971,7 +971,7 @@
                     // Recalculate if user has already entered amounts
                     const buyAmount = document.getElementById('buy-amount').value;
                     const sellAmount = document.getElementById('sell-sats').value;
-                    if (buyAmount && parseFloat(buyAmount) >= 20) {
+                    if (buyAmount && parseFloat(buyAmount) >= 1) {
                         calculateBuy();
                     }
                     if (sellAmount && parseFloat(sellAmount) >= 500) {
@@ -992,7 +992,7 @@
 
         // Update rate display with live rates
         function updateRateDisplay() {
-            const buyRateText = `Rate: 1 ZMW = ~${(1 / liveConversionRate).toFixed(2)} SATS | Min: 20 ZMW`;
+            const buyRateText = `Rate: 1 ZMW = ~${(1 / liveConversionRate).toFixed(2)} SATS | Min: 1 ZMW`;
             const sellRateText = `Rate: 1 SAT = ${liveConversionRate.toFixed(4)} ZMW | Min: 500 SATS`;
             const airtimeRateText = `Rate: 1 SAT = ${liveConversionRate.toFixed(4)} ZMW | Min: 5 ZMW | Max: 1,000 ZMW`;
 
@@ -1163,7 +1163,7 @@
         function calculateBuy() {
             const amountKwacha = parseFloat(document.getElementById('buy-amount').value) || 0;
 
-            if (amountKwacha < 20) {
+            if (amountKwacha < 1) {
                 document.getElementById('buy-calc').style.display = 'none';
                 return;
             }
@@ -1265,8 +1265,8 @@
 
             // Ensure all hidden fields are set
             const amountKwacha = document.getElementById('buy-amount').value;
-            if (!amountKwacha || parseFloat(amountKwacha) < 20) {
-                showErrorModal('Validation Error', 'Please enter an amount of at least 20 ZMW');
+            if (!amountKwacha || parseFloat(amountKwacha) < 1) {
+                showErrorModal('Validation Error', 'Please enter an amount of at least 1 ZMW');
                 return;
             }
 
