@@ -18,6 +18,8 @@ class TransactionIntegrityAndSecurityTest extends TestCase
 
     private array $createdQrFiles = [];
 
+    private string $sampleLightningInvoice = 'lnbc43480n1p4320z3pp5ejhcgsydg72yguznw5u89zz2edx7snvpawdux7c6hj2x2aqwya8qdp82pshjgr5dusyymrfde4jq4mpd3kx2apq24ek2uscqzpuxqyz5vqsp526vsdz85c6pk48jlrausptfg2wk00k32w6t6lp5cwa495fr2h4xq9qxpqysgq4j0c5nq99870qvshdx3z0kxtnengwc6kaqfdj8x38nn8wwjy8xq5uf5n9xvld3satjrty3tg94h6a029rcktjv2nuk5m8cmx8h3dnqqp3eehtn';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -25,7 +27,7 @@ class TransactionIntegrityAndSecurityTest extends TestCase
         Config::set('services.opennode.api_key', 'test_opennode_key');
         Config::set('services.opennode.api_key_withdrawal', 'test_opennode_withdrawal_key');
         Config::set('services.opennode.base_uri', 'https://api.opennode.com/v1');
-        Config::set('services.opennode.base_uri_for_withdrawal', 'https://api.opennode.com/v2');
+        Config::set('services.opennode.base_uri_withdrawal', 'https://api.opennode.com/v2');
         Config::set('services.opennode.mobile_money', 'https://bit2kwacha.example/api/confirm-bitcoin-to-mobile');
         Config::set('services.opennode.airtime', 'https://bit2kwacha.example/api/confirm-bitcoin-to-airtime');
         Config::set('services.opennode.withdrawal', 'https://bit2kwacha.example/api/confirm-mobile-to-bitcoin');
@@ -83,18 +85,21 @@ class TransactionIntegrityAndSecurityTest extends TestCase
                     'amount' => '106.00',
                 ],
             ], 200),
-            'https://api.opennode.com/v2/lnurl-withdrawal' => Http::response([
+            'https://api.opennode.com/v2/withdrawals' => Http::response([
                 'data' => [
                     'id' => 'wd-opennode-1',
-                    'lnurl' => 'lnurl1dp68gurn8ghj7mrww4exctnxv96xxmmf',
+                    'type' => 'ln',
+                    'amount' => 4348,
+                    'status' => 'pending',
                 ],
-            ], 200),
+            ], 201),
         ]);
 
         // Even if the client tampers with total_amount and amount_sats, server recalculates them
         $checkoutRes = $this->actingAs($owner)->post('/subscription/payment', [
             'phone' => '0961234567',
             'amount_kwacha' => 100,
+            'lightning_invoice' => $this->sampleLightningInvoice,
             'total_amount' => 1,
             'amount_sats' => 99999999,
         ]);
@@ -104,6 +109,7 @@ class TransactionIntegrityAndSecurityTest extends TestCase
         $this->assertNotNull($checkoutSession);
         $this->assertSame($owner->id, $checkoutSession['user_id']);
         $this->assertEquals(106.0, $checkoutSession['total_amount']); // 100 + 5% + 1 ZMW
+        $this->assertSame($this->sampleLightningInvoice, $checkoutSession['lightning_invoice']);
 
         // Override reference in session to match mocked Lenco verification URL
         $checkoutSession['reference'] = 'b2k-verified-ref';
@@ -120,23 +126,23 @@ class TransactionIntegrityAndSecurityTest extends TestCase
             'reference' => 'b2k-different-ref',
         ])->assertStatus(422);
 
-        // Legitimate owner completion verifies Lenco collection and creates LNURL withdrawal once
+        // Legitimate owner completion verifies Lenco collection and pushes sats to the invoice
         $completeRes = $this->actingAs($owner)->postJson('/complete-subscription', [
             'reference' => 'b2k-verified-ref',
             'amount' => 999999, // tampered POST amount must be ignored
         ]);
 
         $completeRes->assertStatus(200)
-            ->assertJson(['status' => 'success']);
-
-        $qrPath = $completeRes->json('qr_code_path');
-        if ($qrPath) {
-            $this->createdQrFiles[] = public_path('images/qrcodes/' . $qrPath);
-        }
+            ->assertJson([
+                'status' => 'success',
+                'message' => 'Sats sent. Check your wallet.',
+            ]);
 
         $record = MobileToBitcoin::where('external_id', 'b2k-verified-ref')->first();
         $this->assertNotNull($record);
         $this->assertSame('wd-opennode-1', $record->checking_id);
+        $this->assertSame($this->sampleLightningInvoice, $record->lightning_invoice_address);
+        $this->assertNull($record->lnurl);
         // Server calculated sats from verified 106 ZMW -> net 100 ZMW / 0.023 = 4348 sats
         $this->assertSame(4348, (int) $record->amount_sats);
 
@@ -147,6 +153,14 @@ class TransactionIntegrityAndSecurityTest extends TestCase
         ])->assertStatus(409);
 
         Http::assertSentCount(3); // 1 resolve + 1 collection verify + 1 OpenNode withdrawal
+        Http::assertSent(function ($req) {
+            return str_contains($req->url(), '/withdrawals')
+                && $req['type'] === 'ln'
+                && $req['address'] === $this->sampleLightningInvoice
+                && $req['amount'] === 4348
+                && $req['auto_confirm'] === true
+                && $req['custom_id'] === 'b2k-verified-ref';
+        });
     }
 
     public function test_unverified_or_underpaid_lenco_collection_is_rejected_without_issuing_bitcoin(): void
@@ -164,6 +178,7 @@ class TransactionIntegrityAndSecurityTest extends TestCase
             'amount_kwacha' => 100.0,
             'total_amount' => 106.0,
             'amount_sats' => 4348,
+            'lightning_invoice' => $this->sampleLightningInvoice,
             'user_id' => null,
         ];
 
@@ -183,7 +198,7 @@ class TransactionIntegrityAndSecurityTest extends TestCase
             ->assertStatus(422);
 
         $this->assertSame(0, MobileToBitcoin::count());
-        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/lnurl-withdrawal'));
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/withdrawals'));
     }
 
     public function test_sell_and_airtime_ignore_client_amount_and_rate_manipulation(): void
@@ -296,24 +311,34 @@ class TransactionIntegrityAndSecurityTest extends TestCase
                     'amount' => '2.05',
                 ],
             ], 200),
-            'https://api.opennode.com/v2/lnurl-withdrawal' => Http::response([
+            'https://api.opennode.com/v2/withdrawals' => Http::response([
                 'data' => [
                     'id' => 'wd-opennode-k1',
-                    'lnurl' => 'lnurl1dp68gurn8ghj7mrww4exctnxv96xxmmf',
+                    'type' => 'ln',
+                    'amount' => 43,
+                    'status' => 'pending',
                 ],
-            ], 200),
+            ], 201),
         ]);
 
         // Below K1 must be rejected
         $this->postJson('/subscription/payment', [
             'phone' => '0961234567',
             'amount_kwacha' => 0.50,
+            'lightning_invoice' => $this->sampleLightningInvoice,
+        ])->assertStatus(422);
+
+        // Missing Lightning invoice must be rejected
+        $this->postJson('/subscription/payment', [
+            'phone' => '0961234567',
+            'amount_kwacha' => 1,
         ])->assertStatus(422);
 
         // Exactly K1 must succeed
         $checkoutRes = $this->post('/subscription/payment', [
             'phone' => '0961234567',
             'amount_kwacha' => 1,
+            'lightning_invoice' => $this->sampleLightningInvoice,
         ]);
         $checkoutRes->assertRedirect(route('subscription.lenco'));
 
@@ -329,20 +354,21 @@ class TransactionIntegrityAndSecurityTest extends TestCase
             'reference' => 'b2k-k1-ref',
         ]);
         $completeRes->assertStatus(200)
-            ->assertJson(['status' => 'success']);
-
-        if ($qrPath = $completeRes->json('qr_code_path')) {
-            $this->createdQrFiles[] = public_path('images/qrcodes/' . $qrPath);
-        }
+            ->assertJson([
+                'status' => 'success',
+                'message' => 'Sats sent. Check your wallet.',
+            ]);
 
         $record = MobileToBitcoin::where('external_id', 'b2k-k1-ref')->first();
         $this->assertNotNull($record);
         $this->assertSame(43, (int) $record->amount_sats);
+        $this->assertSame($this->sampleLightningInvoice, $record->lightning_invoice_address);
 
         Http::assertSent(function ($req) {
-            return str_contains($req->url(), '/lnurl-withdrawal')
-                && $req['min_amt'] === 43
-                && $req['max_amt'] === 43;
+            return str_contains($req->url(), '/withdrawals')
+                && $req['type'] === 'ln'
+                && $req['amount'] === 43
+                && $req['address'] === $this->sampleLightningInvoice;
         });
     }
 

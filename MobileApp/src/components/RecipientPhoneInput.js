@@ -8,7 +8,13 @@ import { resolveMobileMoneyOperator } from '../utils/mobileMoneyOperator';
 const UNREGISTERED_MESSAGE = 'Number not registered for mobile money.';
 
 /** Phone field that validates and resolves the mobile-money account as the user types. */
-export default function RecipientPhoneInput({ value, onChangeText, onVerified, label = 'Mobile Money Number' }) {
+export default function RecipientPhoneInput({
+  value,
+  onChangeText,
+  onVerified,
+  label = 'Mobile Money Number',
+  verifiedAsRecipient = true,
+}) {
   const [lookup, setLookup] = useState({ status: 'idle', name: '', operator: '', message: '' });
   const callbacks = useRef({ onVerified });
   callbacks.current.onVerified = onVerified;
@@ -88,7 +94,7 @@ export default function RecipientPhoneInput({ value, onChangeText, onVerified, l
       </View>
       {lookup.status === 'verified' ? (
         <Text accessibilityLiveRegion="polite" style={{ color: '#16803c', fontSize: 13, marginTop: 6 }}>
-          Verified {lookup.operator.toUpperCase()} recipient: {lookup.name}
+          Verified {lookup.operator.toUpperCase()}{verifiedAsRecipient ? ' recipient' : ''}: {lookup.name}
         </Text>
       ) : lookup.message ? (
         <Text accessibilityLiveRegion="polite" style={{ color: lookup.status === 'loading' ? theme.colors.textGray : '#b42318', fontSize: 12, marginTop: 6 }}>

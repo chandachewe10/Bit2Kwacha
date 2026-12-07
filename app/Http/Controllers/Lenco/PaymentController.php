@@ -9,6 +9,7 @@ use App\Services\BitcoinPricingService;
 use App\Services\LencoMobileMoneyService;
 use App\Services\OpenNodeService;
 use App\Services\ZambianMobileNumber;
+use App\Support\LightningInvoice;
 use App\Support\LogSanitizer;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -16,8 +17,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class PaymentController extends Controller
 {
@@ -67,6 +66,17 @@ class PaymentController extends Controller
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Payment reference does not match active checkout session.',
+                ], 422);
+            }
+
+            $lightningInvoice = LightningInvoice::normalize(
+                (string) ($sessionData['lightning_invoice'] ?? $request->input('lightning_invoice') ?? '')
+            );
+
+            if (!LightningInvoice::isValid($lightningInvoice)) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'A valid Lightning invoice is required to receive your Bitcoin.',
                 ], 422);
             }
 
@@ -167,65 +177,53 @@ class PaymentController extends Controller
                 }
 
                 $response = Http::withHeaders([
-                    'Authorization' => 'Bearer ' . $withdrawalApiKey,
+                    'Authorization' => $withdrawalApiKey,
                     'Content-Type' => 'application/json',
-                ])->timeout(15)->post(OpenNodeService::withdrawalUrl('/lnurl-withdrawal'), [
-                    'min_amt' => max(1, min(50, (int) $calculated['amount_sats'])),
-                    'max_amt' => (int) $calculated['amount_sats'],
+                    'Accept' => 'application/json',
+                ])->timeout(30)->post(OpenNodeService::withdrawalUrl('/withdrawals'), [
+                    'type' => 'ln',
+                    'wallet' => 'btc',
+                    'address' => $lightningInvoice,
+                    'amount' => (int) $calculated['amount_sats'],
+                    'custom_id' => $reference,
+                    'auto_confirm' => true,
                     'callback_url' => $withdrawalCallback,
-                    'external_id' => $reference,
-                    'expiry_date' => time() + (30 * 60),
-                    'description' => 'Mobile to Bitcoin Transaction',
                 ]);
 
                 if (!$response->successful()) {
                     Log::error('OpenNode withdrawal failed', [
                         'http_status' => $response->status(),
                         'reference' => $reference,
+                        'body' => $response->json() ?? $response->body(),
                     ]);
                     return response()->json([
                         'status' => 'error',
-                        'message' => 'Unable to create Bitcoin withdrawal. Please contact support with your payment reference.',
+                        'message' => 'Unable to send Bitcoin to your Lightning invoice. Please contact support with your payment reference.',
                     ], 502);
                 }
 
                 $data = $response->json()['data'] ?? [];
                 $checkingId = $data['id'] ?? null;
-                $lnurl = $data['lnurl'] ?? null;
 
-                if (!$checkingId || !$lnurl) {
+                if (!$checkingId) {
                     return response()->json([
                         'status' => 'error',
-                        'message' => 'Unable to create Bitcoin withdrawal. Please contact support.',
+                        'message' => 'Unable to send Bitcoin to your Lightning invoice. Please contact support.',
                     ], 502);
                 }
 
-                $qrCodeFileName = null;
-                try {
-                    $logoPath = public_path('ui/css/assets/img/logo.png');
-                    $processedLogoPath = $this->addRoundedCorners($logoPath);
+                $withdrawalStatus = strtolower((string) ($data['status'] ?? 'pending'));
+                $isConfirmed = in_array($withdrawalStatus, ['confirmed', 'completed', 'success'], true);
 
-                    $qrCodeImage = QrCode::format('png')
-                        ->size(300)
-                        ->merge($processedLogoPath, .17, true)
-                        ->generate($lnurl);
-
-                    $qrCodeDir = public_path('images/qrcodes');
-                    if (!file_exists($qrCodeDir)) {
-                        mkdir($qrCodeDir, 0755, true);
-                    }
-
-                    $qrCodeFileName = 'mobileMoneyToBitcoin_' . Str::uuid()->toString() . '.png';
-                    file_put_contents($qrCodeDir . '/' . $qrCodeFileName, $qrCodeImage);
-
-                    if ($processedLogoPath !== $logoPath && file_exists($processedLogoPath)) {
-                        unlink($processedLogoPath);
-                    }
-                } catch (\Throwable $qrEx) {
-                    Log::warning('Buy QR code generation failed (non-fatal)', ['message' => $qrEx->getMessage()]);
-                }
-
-                DB::transaction(function () use ($checkingId, $calculated, $phone, $reference, $qrCodeFileName, $lnurl, $sessionData) {
+                DB::transaction(function () use (
+                    $checkingId,
+                    $calculated,
+                    $phone,
+                    $reference,
+                    $lightningInvoice,
+                    $sessionData,
+                    $isConfirmed
+                ) {
                     if (MobileToBitcoin::where('external_id', $reference)->lockForUpdate()->exists()) {
                         throw new \RuntimeException('DUPLICATE_REFERENCE');
                     }
@@ -241,30 +239,29 @@ class PaymentController extends Controller
                         'phone_number' => $phone,
                         'convenience_fee' => $calculated['conversion_fee'],
                         'network_fee' => $calculated['network_fee'],
-                        'lnurl' => $lnurl,
-                        'qr_code_path' => $qrCodeFileName,
+                        'lightning_invoice_address' => $lightningInvoice,
+                        'lnurl' => null,
+                        'qr_code_path' => null,
                         'payment_status' => 'paid',
-                        'is_used' => false,
+                        'is_used' => $isConfirmed,
                     ]);
                 });
 
                 session()->forget('pending_transaction_data');
 
-                Log::info('Buy Bitcoin LNURL withdrawal created', [
+                Log::info('Buy Bitcoin Lightning withdrawal created', [
                     'checking_id' => $checkingId,
                     'reference' => $reference,
                     'phone' => LogSanitizer::maskPhone($phone),
                     'amount_sats' => $calculated['amount_sats'],
+                    'withdrawal_status' => $withdrawalStatus,
                 ]);
 
                 return response()->json([
                     'status' => 'success',
-                    'lnurl' => $lnurl,
-                    'qr_code_path' => $qrCodeFileName,
-                    'qr_code_url' => $qrCodeFileName ? asset('images/qrcodes/' . $qrCodeFileName) : null,
                     'checking_id' => $checkingId,
                     'amount_sats' => $calculated['amount_sats'],
-                    'message' => 'Payment verified successfully. Please scan the QR code to receive your Bitcoin.',
+                    'message' => 'Sats sent. Check your wallet.',
                 ]);
             } finally {
                 $lock->release();
@@ -319,55 +316,5 @@ class PaymentController extends Controller
                 'message' => 'An error occurred while processing your payment.',
             ], 500);
         }
-    }
-
-    private function addRoundedCorners($logoPath, $radius = 20)
-    {
-        if (!file_exists($logoPath) || !function_exists('imagecreatefrompng')) {
-            return $logoPath;
-        }
-
-        $image = imagecreatefrompng($logoPath);
-        if (!$image) {
-            return $logoPath;
-        }
-
-        imagealphablending($image, false);
-        imagesavealpha($image, true);
-
-        $width = imagesx($image);
-        $height = imagesy($image);
-        $radius = min($radius, $width / 2, $height / 2);
-
-        for ($x = 0; $x < $width; $x++) {
-            for ($y = 0; $y < $height; $y++) {
-                $inCorner = false;
-
-                if ($x < $radius && $y < $radius) {
-                    $distance = sqrt(($radius - $x) ** 2 + ($radius - $y) ** 2);
-                    $inCorner = $distance > $radius;
-                } elseif ($x >= $width - $radius && $y < $radius) {
-                    $distance = sqrt(($x - ($width - $radius)) ** 2 + ($radius - $y) ** 2);
-                    $inCorner = $distance > $radius;
-                } elseif ($x < $radius && $y >= $height - $radius) {
-                    $distance = sqrt(($radius - $x) ** 2 + ($y - ($height - $radius)) ** 2);
-                    $inCorner = $distance > $radius;
-                } elseif ($x >= $width - $radius && $y >= $height - $radius) {
-                    $distance = sqrt(($x - ($width - $radius)) ** 2 + ($y - ($height - $radius)) ** 2);
-                    $inCorner = $distance > $radius;
-                }
-
-                if ($inCorner) {
-                    $transparent = imagecolorallocatealpha($image, 255, 255, 255, 127);
-                    imagesetpixel($image, $x, $y, $transparent);
-                }
-            }
-        }
-
-        $tempPath = sys_get_temp_dir() . '/logo_rounded_' . Str::uuid()->toString() . '.png';
-        imagepng($image, $tempPath);
-        imagedestroy($image);
-
-        return $tempPath;
     }
 }

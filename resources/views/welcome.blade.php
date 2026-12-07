@@ -690,6 +690,17 @@
                         </div>
                     </div>
 
+                    <div class="form-group">
+                        <label class="form-label">Lightning Invoice</label>
+                        <textarea id="buy-lightning-invoice" name="lightning_invoice" class="form-control" rows="3"
+                            placeholder="lnbc..." required
+                            style="resize: vertical; min-height: 90px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.9rem;"></textarea>
+                        <small id="buy-invoice-helper"
+                            style="color: var(--text-gray); font-size: 0.85rem; margin-top: 0.25rem; display: block;">
+                            Paste a Lightning invoice of the sats you intend to buy
+                        </small>
+                    </div>
+
                     <div class="calculation-box" id="buy-calc" style="display: none;">
                         <div class="calc-row">
                             <span>Amount (ZMW):</span>
@@ -1159,12 +1170,30 @@
             }
         }
 
+        function normalizeLightningInvoice(raw) {
+            if (!raw || typeof raw !== 'string') return '';
+            let invoice = raw.trim().replace(/\s+/g, '');
+            if (invoice.toLowerCase().startsWith('lightning:')) {
+                invoice = invoice.slice('lightning:'.length);
+            }
+            return invoice;
+        }
+
+        function isValidLightningInvoice(raw) {
+            const invoice = normalizeLightningInvoice(raw);
+            return /^ln(bc|tb|bcrt)[0-9a-z]+$/i.test(invoice) && invoice.length >= 50;
+        }
+
         // Buy Bitcoin calculations
         function calculateBuy() {
             const amountKwacha = parseFloat(document.getElementById('buy-amount').value) || 0;
+            const invoiceHelper = document.getElementById('buy-invoice-helper');
 
             if (amountKwacha < 1) {
                 document.getElementById('buy-calc').style.display = 'none';
+                if (invoiceHelper) {
+                    invoiceHelper.textContent = 'Paste a Lightning invoice of the sats you intend to buy';
+                }
                 return;
             }
 
@@ -1176,19 +1205,24 @@
             const amountBtc = amountSats / 100000000;
             const conversionFee = amountKwacha * serviceFeeRate;
             const totalAmount = amountKwacha + conversionFee + networkFee;
+            const roundedSats = Math.round(amountSats);
 
             // Update display
             document.getElementById('buy-amount-display').textContent = amountKwacha.toFixed(2) + ' ZMW';
             document.getElementById('buy-fee-display').textContent = conversionFee.toFixed(2) + ' ZMW';
             document.getElementById('buy-total-display').textContent = totalAmount.toFixed(2) + ' ZMW';
             document.getElementById('buy-btc').value = amountBtc.toFixed(8);
-            document.getElementById('buy-sats-display').value = Math.round(amountSats).toLocaleString();
+            document.getElementById('buy-sats-display').value = roundedSats.toLocaleString();
 
             // Update hidden fields
             document.getElementById('buy-total').value = totalAmount.toFixed(2);
             document.getElementById('buy-sats').value = amountSats.toFixed(8);
             document.getElementById('buy-btc-hidden').value = amountBtc.toFixed(8);
             document.getElementById('buy-fee').value = conversionFee.toFixed(2);
+
+            if (invoiceHelper) {
+                invoiceHelper.textContent = 'Paste a Lightning invoice of ' + roundedSats.toLocaleString() + ' sats';
+            }
 
             document.getElementById('buy-calc').style.display = 'block';
         }
@@ -1278,6 +1312,19 @@
             if (!amountSats || amountSats < 1) {
                 showErrorModal('Calculation Error', 'Please wait for the calculation to complete or enter a valid amount.');
                 return;
+            }
+
+            const invoiceInput = document.getElementById('buy-lightning-invoice');
+            const lightningInvoice = normalizeLightningInvoice(invoiceInput ? invoiceInput.value : '');
+            if (!isValidLightningInvoice(lightningInvoice)) {
+                showErrorModal(
+                    'Lightning Invoice Required',
+                    'Paste a valid Lightning invoice of ' + Math.round(amountSats).toLocaleString() + ' sats.'
+                );
+                return;
+            }
+            if (invoiceInput) {
+                invoiceInput.value = lightningInvoice;
             }
 
             // Show loading state

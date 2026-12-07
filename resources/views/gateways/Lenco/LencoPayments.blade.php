@@ -6,6 +6,7 @@
     <title>Lenco Payment</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script src="https://pay.lenco.co/js/v1/inline.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 </head>
 
 <body>
@@ -46,57 +47,56 @@
                         .then(res => res.json())
                         .then(data => {
                             if (data.status === "success") {
-                                alert("✅ Bitcoin withdrawal created successfully! Scan the QR code using your wallet to receive the payment. The QRCode expires after 10 minutes.");
+                                const sats = data.amount_sats
+                                    ? Number(data.amount_sats).toLocaleString() + " sats"
+                                    : "your sats";
 
-                                if (data.qr_code_path) {
-                                    const qrContainer = document.createElement("div");
-                                    qrContainer.style.cssText = "text-align: center; padding: 20px;";
-
-                                    const heading = document.createElement("h3");
-                                    heading.textContent = "Scan this QR code with your Lightning wallet:";
-                                    qrContainer.appendChild(heading);
-
-                                    const img = document.createElement("img");
-                                    img.src = "/images/qrcodes/" + encodeURIComponent(data.qr_code_path);
-                                    img.style.cssText = "max-width: 400px; margin: 20px auto; display: block;";
-                                    qrContainer.appendChild(img);
-
-                                    const label = document.createElement("p");
-                                    label.textContent = "Or copy this Lightning invoice:";
-                                    qrContainer.appendChild(label);
-
-                                    const lnurlText = document.createElement("p");
-                                    lnurlText.style.cssText = "word-break: break-all; padding: 10px; background: #f0f0f0; border-radius: 5px;";
-                                    lnurlText.textContent = data.lnurl || "";
-                                    qrContainer.appendChild(lnurlText);
-
-                                    const linkWrap = document.createElement("div");
-                                    linkWrap.style.marginTop = "20px";
-                                    const walletLink = document.createElement("a");
-                                    walletLink.href = "lightning:" + (data.lnurl || "");
-                                    walletLink.textContent = "Open in Wallet";
-                                    walletLink.style.cssText = "display: inline-block; padding: 10px 20px; background-color: #F7931A; color: white; text-decoration: none; border-radius: 5px; font-weight: bold;";
-                                    linkWrap.appendChild(walletLink);
-                                    qrContainer.appendChild(linkWrap);
-
-                                    document.body.appendChild(qrContainer);
-                                }
+                                Swal.fire({
+                                    icon: "success",
+                                    title: "Sats sent",
+                                    text: "Check your wallet — " + sats + " have been sent to your Lightning invoice.",
+                                    confirmButtonColor: "#F7931A",
+                                    confirmButtonText: "Done",
+                                }).then(function () {
+                                    window.location.href = "/";
+                                });
                             } else {
-                                alert("⚠️ " + (data.message || "Payment verification failed."));
+                                Swal.fire({
+                                    icon: "warning",
+                                    title: "Payment issue",
+                                    text: data.message || "Payment verification failed.",
+                                    confirmButtonColor: "#F7931A",
+                                });
                             }
                         })
                         .catch(error => {
                             console.error("Fetch error:", error);
-                            alert("❌ Something went wrong. Try again.");
+                            Swal.fire({
+                                icon: "error",
+                                title: "Something went wrong",
+                                text: "Please try again or contact support with your payment reference.",
+                                confirmButtonColor: "#F7931A",
+                            });
                         });
                 },
 
                 onClose: function () {
-                    alert('Payment was not complete, please try again.');
-                    window.location.href = "/";
+                    Swal.fire({
+                        icon: "info",
+                        title: "Payment incomplete",
+                        text: "Payment was not complete, please try again.",
+                        confirmButtonColor: "#F7931A",
+                    }).then(function () {
+                        window.location.href = "/";
+                    });
                 },
                 onConfirmationPending: function () {
-                    alert('Your subscription will complete when payment is confirmed.');
+                    Swal.fire({
+                        icon: "info",
+                        title: "Confirmation pending",
+                        text: "Your purchase will complete when payment is confirmed.",
+                        confirmButtonColor: "#F7931A",
+                    });
                 },
             });
         }
