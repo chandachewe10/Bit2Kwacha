@@ -16,6 +16,7 @@ class LogSanitizer
         'secret',
         'password',
         'lnurl',
+        'lightning_invoice',
         'lightning_invoice_address',
         'payreq',
         'account_number',

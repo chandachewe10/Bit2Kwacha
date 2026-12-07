@@ -8,10 +8,12 @@ use App\Http\Controllers\SellBitcoinController;
 use App\Http\Middleware\ResolveZambianMobileMoneyRecipient;
 use App\Services\BitcoinPricingService;
 use App\Services\LencoMobileMoneyService;
+use App\Support\LightningInvoice;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 Route::get('/', function () {
     return view('welcome');
@@ -29,10 +31,19 @@ $prepareBuyCheckout = function (
     $validated = $request->validate([
         'phone' => ['required', 'string', 'max:20'],
         'amount_kwacha' => ['required', 'numeric', 'min:1'],
+        'lightning_invoice' => ['required', 'string', 'min:50', 'max:2000'],
         'name' => ['nullable', 'string', 'max:120'],
         'email' => ['nullable', 'email', 'max:150'],
         'type' => ['nullable', 'in:buy'],
     ]);
+
+    $lightningInvoice = LightningInvoice::normalize($validated['lightning_invoice']);
+    if (!LightningInvoice::isValid($lightningInvoice)) {
+        $message = 'Please paste a valid Lightning invoice for the sats you intend to buy.';
+        throw ValidationException::withMessages([
+            'lightning_invoice' => $message,
+        ]);
+    }
 
     try {
         $resolved = $lenco->resolve($validated['phone']);
@@ -70,6 +81,7 @@ $prepareBuyCheckout = function (
         'operator' => $resolved['operator'],
         'name' => trim((string) ($validated['name'] ?? '')) ?: $resolved['account_name'],
         'email' => trim((string) ($validated['email'] ?? '')) ?: 'customer@bitkwik.com',
+        'lightning_invoice' => $lightningInvoice,
         'type' => 'buy',
         'user_id' => auth()->check() ? auth()->id() : null,
     ]);

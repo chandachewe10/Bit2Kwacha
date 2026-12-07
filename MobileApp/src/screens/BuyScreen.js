@@ -6,10 +6,25 @@ import { API_BASE_URL } from '../config/api';
 import RecipientPhoneInput from '../components/RecipientPhoneInput';
 import { normalizeZambianPhone } from '../utils/zambianPhone';
 
+function normalizeLightningInvoice(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  let invoice = raw.trim().replace(/\s+/g, '');
+  if (invoice.toLowerCase().startsWith('lightning:')) {
+    invoice = invoice.slice('lightning:'.length);
+  }
+  return invoice;
+}
+
+function isValidLightningInvoice(raw) {
+  const invoice = normalizeLightningInvoice(raw);
+  return /^ln(bc|tb|bcrt)[0-9a-z]+$/i.test(invoice) && invoice.length >= 50;
+}
+
 export default function BuyScreen() {
   const [phone, setPhone] = useState('');
   const [recipient, setRecipient] = useState(null);
   const [amountKwacha, setAmountKwacha] = useState('');
+  const [lightningInvoice, setLightningInvoice] = useState('');
   const [conversionRate, setConversionRate] = useState(0.023);
   const [serviceFeeRate, setServiceFeeRate] = useState(0.05);
   const [networkFee, setNetworkFee] = useState(1);
@@ -31,21 +46,29 @@ export default function BuyScreen() {
 
   useEffect(() => {
     const amount = parseFloat(amountKwacha) || 0;
-    if (amount < 20) { setCalculations(null); return; }
+    if (amount < 1) { setCalculations(null); return; }
     const amountSats = amount / conversionRate;
     setCalculations({ amountSats, amountBtc: amountSats / 100000000, conversionFee: amount * serviceFeeRate, totalAmount: amount + amount * serviceFeeRate + networkFee });
   }, [amountKwacha, conversionRate, serviceFeeRate, networkFee]);
+
+  const satsHelperText = calculations
+    ? `Paste a Lightning invoice of ${Math.round(calculations.amountSats).toLocaleString()} sats`
+    : 'Paste a Lightning invoice of the sats you intend to buy';
 
   const handleBuy = async () => {
     if (!normalizeZambianPhone(phone) || !recipient) {
       Alert.alert('Verify your number', 'Enter a valid Zambian mobile number and wait for the account name to be verified.');
       return;
     }
-    if (!amountKwacha || parseFloat(amountKwacha) < 20) {
-      Alert.alert('Validation Error', 'Please enter an amount of at least 20 ZMW.');
+    if (!amountKwacha || parseFloat(amountKwacha) < 1) {
+      Alert.alert('Validation Error', 'Please enter an amount of at least 1 ZMW.');
       return;
     }
     if (!calculations) { Alert.alert('Error', 'Please wait for calculations to complete'); return; }
+    if (!isValidLightningInvoice(lightningInvoice)) {
+      Alert.alert('Lightning Invoice Required', `Paste a valid Lightning invoice for ${Math.round(calculations.amountSats).toLocaleString()} sats.`);
+      return;
+    }
 
     setLoading(true);
     setLoadingText('Checking Balance...');
@@ -72,6 +95,7 @@ export default function BuyScreen() {
         conversion_fee: calculations.conversionFee.toString(),
         network_fee: networkFee.toString(),
         total_amount: calculations.totalAmount.toString(),
+        lightning_invoice: normalizeLightningInvoice(lightningInvoice),
         type: 'buy',
       });
       const fullUrl = `${API_BASE_URL}/subscription/payment?${params.toString()}`;
@@ -90,7 +114,13 @@ export default function BuyScreen() {
         <Text style={styles.title}>Buy Bitcoin with Kwacha</Text>
         <Text style={styles.subtitle}>Pay with mobile money or card, receive Bitcoin instantly</Text>
         <View style={styles.formGroup}>
-          <RecipientPhoneInput value={phone} onChangeText={setPhone} onVerified={onRecipientVerified} label="Phone number to make the mobile money payment" />
+          <RecipientPhoneInput
+            value={phone}
+            onChangeText={setPhone}
+            onVerified={onRecipientVerified}
+            label="Phone number to make the mobile money payment"
+            verifiedAsRecipient={false}
+          />
         </View>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Amount in Kwacha (ZMW)</Text>
@@ -98,6 +128,22 @@ export default function BuyScreen() {
             <TextInput style={styles.input} placeholder="Enter amount" placeholderTextColor={theme.colors.textGray} value={amountKwacha} onChangeText={setAmountKwacha} keyboardType="decimal-pad" />
             <Text style={styles.suffix}>ZMW</Text>
           </View>
+        </View>
+        <View style={styles.formGroup}>
+          <Text style={styles.label}>Lightning Invoice</Text>
+          <View style={styles.inputWrapper}>
+            <TextInput
+              style={[styles.input, styles.invoiceInput]}
+              placeholder="lnbc..."
+              placeholderTextColor={theme.colors.textGray}
+              value={lightningInvoice}
+              onChangeText={setLightningInvoice}
+              autoCapitalize="none"
+              autoCorrect={false}
+              multiline
+            />
+          </View>
+          <Text style={styles.helperText}>{satsHelperText}</Text>
         </View>
         {calculations && <View style={styles.calcBox}>
           <Row label="Amount (ZMW):" value={parseFloat(amountKwacha).toFixed(2)} />
@@ -107,7 +153,7 @@ export default function BuyScreen() {
           <Row label="You'll Receive:" value={`${calculations.amountBtc.toFixed(8)} BTC`} />
           <Row label="SATS:" value={Math.round(calculations.amountSats).toLocaleString()} />
         </View>}
-        <View style={styles.infoBadge}><Text style={styles.infoText}>Rate: 1 ZMW = ~{(1 / conversionRate).toFixed(2)} SATS | Min: 20 ZMW</Text></View>
+        <View style={styles.infoBadge}><Text style={styles.infoText}>Rate: 1 ZMW = ~{(1 / conversionRate).toFixed(2)} SATS | Min: 1 ZMW</Text></View>
         <TouchableOpacity style={[styles.button, (loading || !recipient) && styles.buttonDisabled]} onPress={handleBuy} disabled={loading || !recipient}>
           {loading ? <View style={styles.buttonLoading}><ActivityIndicator color="#fff" size="small" /><Text style={styles.buttonText}>{loadingText}</Text></View> : <Text style={styles.buttonText}>Proceed to Payment</Text>}
         </TouchableOpacity>
@@ -126,7 +172,10 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, fontWeight: 'bold', color: theme.colors.text, marginBottom: theme.spacing.xs }, subtitle: { fontSize: 14, color: theme.colors.textGray, marginBottom: theme.spacing.lg },
   formGroup: { marginBottom: theme.spacing.md }, label: { fontSize: 14, fontWeight: '600', color: theme.colors.text, marginBottom: theme.spacing.xs },
   inputWrapper: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.borderRadius.md, paddingHorizontal: theme.spacing.md },
-  input: { flex: 1, height: 50, fontSize: 16, color: theme.colors.text }, suffix: { fontSize: 14, color: theme.colors.textGray, marginLeft: theme.spacing.sm },
+  input: { flex: 1, height: 50, fontSize: 16, color: theme.colors.text },
+  invoiceInput: { height: 90, paddingVertical: theme.spacing.sm, textAlignVertical: 'top' },
+  suffix: { fontSize: 14, color: theme.colors.textGray, marginLeft: theme.spacing.sm },
+  helperText: { fontSize: 12, color: theme.colors.textGray, marginTop: 6 },
   calcBox: { backgroundColor: theme.colors.background, borderRadius: theme.borderRadius.md, padding: theme.spacing.md, marginTop: theme.spacing.md, marginBottom: theme.spacing.md },
   calcRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: theme.spacing.sm }, calcLabel: { fontSize: 14, color: theme.colors.textGray }, calcValue: { fontSize: 14, fontWeight: '600', color: theme.colors.text },
   infoBadge: { backgroundColor: 'rgba(247, 147, 26, 0.1)', borderRadius: theme.borderRadius.md, padding: theme.spacing.md, marginBottom: theme.spacing.md }, infoText: { fontSize: 12, color: theme.colors.primary },
