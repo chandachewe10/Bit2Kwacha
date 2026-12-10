@@ -28,7 +28,7 @@ No authentication or API keys are required.
   "status": "operational",
   "updated_at": "2026-12-10T21:00:00+00:00",
   "checked_at": "2026-12-10T21:00:00+00:00",
-  "support_url": "mailto:info@bit2kwacha.info",
+  "support_url": "mailto:info@bit2kwacha.xyz",
   "services": [
     {
       "id": "website",
