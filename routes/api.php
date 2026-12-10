@@ -10,8 +10,13 @@ use App\Http\Controllers\Lenco\LencoWebhookController;
 use App\Http\Controllers\Lenco\MobileMoneyController;
 use App\Http\Controllers\Lenco\PaymentController;
 use App\Http\Controllers\SellBitcoinController;
+use App\Http\Controllers\StatusController;
 use App\Http\Middleware\ResolveZambianMobileMoneyRecipient;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/status', [StatusController::class, 'health'])
+    ->middleware('throttle:60,1')
+    ->name('api.status.health');
 
 // Webhook routes (OpenNode callbacks)
 Route::post('/confirm-bitcoin-to-bank', [ConfirmBitCoinToBankController::class, 'confirmBitCoinToBankPayments'])

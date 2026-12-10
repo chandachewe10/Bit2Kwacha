@@ -80,4 +80,10 @@ return [
         'airtime_service_fee_rate' => env('AIRTIME_SERVICE_FEE_RATE', 0.02),
         'use_open_node_exchange_rate' => filter_var(env('USE_OPENNODE_EXCHANGE_RATE', false), FILTER_VALIDATE_BOOLEAN),
     ],
+    'status' => [
+        'cache_seconds' => max(15, (int) env('STATUS_CACHE_SECONDS', 45)),
+        'support_url' => env('STATUS_SUPPORT_URL', 'mailto:info@bit2kwacha.info'),
+        'mtn_probe_phone' => env('STATUS_CHECK_MTN_PHONE'),
+        'airtel_probe_phone' => env('STATUS_CHECK_AIRTEL_PHONE'),
+    ],
 ];
