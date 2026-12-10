@@ -113,7 +113,7 @@ class StatusMonitoringService
                 'status' => $overall,
                 'updated_at' => $checkedAt->toIso8601String(),
                 'checked_at' => $checkedAt->toIso8601String(),
-                'support_url' => (string) config('services.status.support_url', 'mailto:info@bit2kwacha.info'),
+                'support_url' => (string) config('services.status.support_url', 'mailto:info@bit2kwacha.xyz'),
                 'services' => $services,
                 'incidents' => $this->incidentHistory(),
             ];

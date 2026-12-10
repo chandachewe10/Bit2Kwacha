@@ -27,7 +27,7 @@ class StatusPageTest extends TestCase
         Config::set('services.lenco.wallet_uuid', 'wallet-uuid-123');
         Config::set('services.lenco.base_uri', 'https://api.lenco.co/access/v2');
         Config::set('services.status.cache_seconds', 45);
-        Config::set('services.status.support_url', 'mailto:info@bit2kwacha.info');
+        Config::set('services.status.support_url', 'mailto:info@bit2kwacha.xyz');
         Config::set('services.status.mtn_probe_phone', null);
         Config::set('services.status.airtel_probe_phone', null);
 
@@ -63,7 +63,7 @@ class StatusPageTest extends TestCase
         $health = $this->getJson('/status/health');
         $health->assertOk()
             ->assertJsonPath('status', StatusMonitoringService::STATUS_OPERATIONAL)
-            ->assertJsonPath('support_url', 'mailto:info@bit2kwacha.info')
+            ->assertJsonPath('support_url', 'mailto:info@bit2kwacha.xyz')
             ->assertJsonStructure([
                 'status',
                 'updated_at',

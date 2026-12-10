@@ -82,7 +82,7 @@ return [
     ],
     'status' => [
         'cache_seconds' => max(15, (int) env('STATUS_CACHE_SECONDS', 45)),
-        'support_url' => env('STATUS_SUPPORT_URL', 'mailto:info@bit2kwacha.info'),
+        'support_url' => env('STATUS_SUPPORT_URL', 'mailto:info@bit2kwacha.xyz'),
         'mtn_probe_phone' => env('STATUS_CHECK_MTN_PHONE'),
         'airtel_probe_phone' => env('STATUS_CHECK_AIRTEL_PHONE'),
     ],

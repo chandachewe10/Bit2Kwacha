@@ -348,7 +348,7 @@
             ·
             <a href="{{ route('status.page') }}">Status</a>
         </p>
-        <p style="margin-top: 0.5rem;">Olympia, 14 Zambezi road, Lusaka, LSK 10101 | info@bit2kwacha.info</p>
+        <p style="margin-top: 0.5rem;">Olympia, 14 Zambezi road, Lusaka, LSK 10101 | info@bit2kwacha.xyz</p>
     </footer>
 </body>
 
