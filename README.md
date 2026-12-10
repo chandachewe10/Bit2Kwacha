@@ -41,6 +41,16 @@ Start your Application
 ```bash
 php artisan serve
 ```
+
+## Public status monitoring
+
+Production status endpoints for Bitcoin Ubuntu and public health checks:
+
+- Status page: `https://bit2kwacha.xyz/status`
+- Health JSON: `https://bit2kwacha.xyz/status/health`
+
+See [docs/STATUS.md](docs/STATUS.md) for the JSON schema and integration notes.
+
 ## Screenshots
 <img width="1365" height="683" alt="bitkwik1" src="https://github.com/user-attachments/assets/f47764d0-6397-4f82-bb53-2e3767becc6c" />
 <img width="1350" height="622" alt="bitkwik2" src="https://github.com/user-attachments/assets/f92138e6-4c95-463d-923d-955b209bdccc" />

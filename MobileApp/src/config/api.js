@@ -1,6 +1,6 @@
 import axios from "axios";
 
-export const API_BASE_URL = "https://bit2kwacha.macroit.org";
+export const API_BASE_URL = "https://bit2kwacha.xyz";
 
 const api = axios.create({
     baseURL: API_BASE_URL.endsWith("/") ? API_BASE_URL.slice(0, -1) : API_BASE_URL,

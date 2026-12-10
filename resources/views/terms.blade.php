@@ -362,6 +362,8 @@
             <p>&copy; {{ date('Y') }} {{ config('app.name') }}. All Rights Reserved</p>
             <p style="margin-top: 0.5rem;">
                 <a href="{{ route('terms') }}">Privacy Policy &amp; Terms</a>
+                ·
+                <a href="{{ route('status.page') }}">Status</a>
             </p>
             <p style="margin-top: 0.5rem;">Olympia, 14 Zambezi road, Lusaka, LSK 10101 | info@bit2kwacha.info</p>
         </div>

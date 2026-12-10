@@ -5,6 +5,7 @@ use App\Http\Controllers\AirtimeController;
 use App\Http\Controllers\ExchangeRateController;
 use App\Http\Controllers\Lenco\PaymentController;
 use App\Http\Controllers\SellBitcoinController;
+use App\Http\Controllers\StatusController;
 use App\Http\Middleware\ResolveZambianMobileMoneyRecipient;
 use App\Services\BitcoinPricingService;
 use App\Services\LencoMobileMoneyService;
@@ -22,6 +23,18 @@ Route::get('/', function () {
 Route::get('/privacy-terms', function () {
     return view('terms');
 })->name('terms');
+
+Route::get('/status', [StatusController::class, 'page'])
+    ->middleware('throttle:60,1')
+    ->name('status.page');
+
+Route::get('/status/health', [StatusController::class, 'health'])
+    ->middleware('throttle:60,1')
+    ->name('status.health');
+
+Route::get('/api/status', [StatusController::class, 'health'])
+    ->middleware('throttle:60,1')
+    ->name('status.health.api');
 
 $prepareBuyCheckout = function (
     Request $request,
