@@ -73,13 +73,6 @@ class PaymentController extends Controller
                 (string) ($sessionData['lightning_invoice'] ?? $request->input('lightning_invoice') ?? '')
             );
 
-            if (!LightningInvoice::isValid($lightningInvoice)) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'A valid Lightning invoice is required to receive your Bitcoin.',
-                ], 422);
-            }
-
             // Serialize concurrent attempts for the same Lenco reference
             $lock = Cache::lock('lenco:redeem:' . sha1($reference), 30);
             if (!$lock->get()) {
@@ -145,6 +138,21 @@ class PaymentController extends Controller
                     return response()->json([
                         'status' => 'error',
                         'message' => 'Calculated satoshi amount is below minimum withdrawal limit.',
+                    ], 422);
+                }
+
+                $invoiceCheck = LightningInvoice::assertExactSats(
+                    $lightningInvoice,
+                    (int) $calculated['amount_sats']
+                );
+                if (!($invoiceCheck['ok'] ?? false)) {
+                    return response()->json([
+                        'status' => 'error',
+                        'invoice_amount_mismatch' => true,
+                        'expected_sats' => (int) $calculated['amount_sats'],
+                        'invoice_sats' => $invoiceCheck['invoice_sats'] ?? null,
+                        'message' => $invoiceCheck['message']
+                            ?? ('Paste the exact Lightning invoice of ' . number_format((int) $calculated['amount_sats']) . ' sats.'),
                     ], 422);
                 }
 

@@ -18,7 +18,11 @@ class TransactionIntegrityAndSecurityTest extends TestCase
 
     private array $createdQrFiles = [];
 
+    // lnbc43480n = 4348 sats (matches K100 buy at conversion_rate 0.023)
     private string $sampleLightningInvoice = 'lnbc43480n1p4320z3pp5ejhcgsydg72yguznw5u89zz2edx7snvpawdux7c6hj2x2aqwya8qdp82pshjgr5dusyymrfde4jq4mpd3kx2apq24ek2uscqzpuxqyz5vqsp526vsdz85c6pk48jlrausptfg2wk00k32w6t6lp5cwa495fr2h4xq9qxpqysgq4j0c5nq99870qvshdx3z0kxtnengwc6kaqfdj8x38nn8wwjy8xq5uf5n9xvld3satjrty3tg94h6a029rcktjv2nuk5m8cmx8h3dnqqp3eehtn';
+
+    // lnbc430n = 43 sats (matches K1 buy at conversion_rate 0.023)
+    private string $sampleLightningInvoiceK1 = 'lnbc430n1p4320z3pp5ejhcgsydg72yguznw5u89zz2edx7snvpawdux7c6hj2x2aqwya8qdp82pshjgr5dusyymrfde4jq4mpd3kx2apq24ek2uscqzpuxqyz5vqsp526vsdz85c6pk48jlrausptfg2wk00k32w6t6lp5cwa495fr2h4xq9qxpqysgq4j0c5nq99870qvshdx3z0kxtnengwc6kaqfdj8x38nn8wwjy8xq5uf5n9xvld3satjrty3tg94h6a029rcktjv2nuk5m8cmx8h3dnqqp3eehtn';
 
     protected function setUp(): void
     {
@@ -325,7 +329,7 @@ class TransactionIntegrityAndSecurityTest extends TestCase
         $this->postJson('/subscription/payment', [
             'phone' => '0961234567',
             'amount_kwacha' => 0.50,
-            'lightning_invoice' => $this->sampleLightningInvoice,
+            'lightning_invoice' => $this->sampleLightningInvoiceK1,
         ])->assertStatus(422);
 
         // Missing Lightning invoice must be rejected
@@ -334,11 +338,19 @@ class TransactionIntegrityAndSecurityTest extends TestCase
             'amount_kwacha' => 1,
         ])->assertStatus(422);
 
-        // Exactly K1 must succeed
-        $checkoutRes = $this->post('/subscription/payment', [
+        // Wrong invoice amount (4348 sats) for a K1 buy (43 sats) must be rejected
+        $this->postJson('/subscription/payment', [
             'phone' => '0961234567',
             'amount_kwacha' => 1,
             'lightning_invoice' => $this->sampleLightningInvoice,
+        ])->assertStatus(422)
+            ->assertJsonFragment(['message' => 'Paste the exact Lightning invoice of 43 sats.']);
+
+        // Exactly K1 must succeed with a matching 43-sat invoice
+        $checkoutRes = $this->post('/subscription/payment', [
+            'phone' => '0961234567',
+            'amount_kwacha' => 1,
+            'lightning_invoice' => $this->sampleLightningInvoiceK1,
         ]);
         $checkoutRes->assertRedirect(route('subscription.lenco'));
 
@@ -362,14 +374,64 @@ class TransactionIntegrityAndSecurityTest extends TestCase
         $record = MobileToBitcoin::where('external_id', 'b2k-k1-ref')->first();
         $this->assertNotNull($record);
         $this->assertSame(43, (int) $record->amount_sats);
-        $this->assertSame($this->sampleLightningInvoice, $record->lightning_invoice_address);
+        $this->assertSame($this->sampleLightningInvoiceK1, $record->lightning_invoice_address);
 
         Http::assertSent(function ($req) {
             return str_contains($req->url(), '/withdrawals')
                 && $req['type'] === 'ln'
                 && $req['amount'] === 43
-                && $req['address'] === $this->sampleLightningInvoice;
+                && $req['address'] === $this->sampleLightningInvoiceK1;
         });
+    }
+
+    public function test_complete_subscription_rejects_invoice_amount_mismatch_before_opennode(): void
+    {
+        Http::fake([
+            'https://api.lenco.co/access/v2/resolve/mobile-money' => Http::response([
+                'status' => true,
+                'data' => [
+                    'accountName' => 'ALICE ZULU',
+                    'phone' => '0961234567',
+                    'operator' => 'mtn',
+                    'country' => 'zm',
+                ],
+            ], 200),
+            'https://api.lenco.co/access/v2/collections/status/*' => Http::response([
+                'status' => true,
+                'data' => [
+                    'id' => 'col-mismatch',
+                    'reference' => 'b2k-mismatch-ref',
+                    'status' => 'successful',
+                    'currency' => 'ZMW',
+                    'amount' => '106.00',
+                ],
+            ], 200),
+            'https://api.opennode.com/v2/withdrawals' => Http::response(['data' => ['id' => 'should-not-call']], 201),
+        ]);
+
+        // Checkout with matching 4348-sat invoice for K100
+        $checkoutRes = $this->post('/subscription/payment', [
+            'phone' => '0961234567',
+            'amount_kwacha' => 100,
+            'lightning_invoice' => $this->sampleLightningInvoice,
+        ]);
+        $checkoutRes->assertRedirect(route('subscription.lenco'));
+
+        $checkoutSession = session('pending_transaction_data');
+        $this->assertNotNull($checkoutSession);
+
+        // Tamper session invoice to a different amount before payout
+        $checkoutSession['reference'] = 'b2k-mismatch-ref';
+        $checkoutSession['lightning_invoice'] = $this->sampleLightningInvoiceK1;
+        session(['pending_transaction_data' => $checkoutSession]);
+
+        $completeRes = $this->postJson('/complete-subscription', [
+            'reference' => 'b2k-mismatch-ref',
+        ]);
+        $completeRes->assertStatus(422)
+            ->assertJsonFragment(['message' => 'Paste the exact Lightning invoice of 4,348 sats.']);
+
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/withdrawals'));
     }
 
     public function test_log_sanitizer_masks_phones_and_redacts_secrets(): void

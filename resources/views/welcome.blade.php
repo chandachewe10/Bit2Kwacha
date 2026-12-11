@@ -1186,6 +1186,27 @@
             return /^ln(bc|tb|bcrt)[0-9a-z]+$/i.test(invoice) && invoice.length >= 50;
         }
 
+        function lightningInvoiceAmountSats(raw) {
+            const invoice = normalizeLightningInvoice(raw).toLowerCase();
+            if (!invoice || !/^ln(?:bc|tb|bcrt)/.test(invoice)) return null;
+            // Amountful HRP only; amountless (lnbc1…) fails the match below.
+            const match = invoice.match(/^ln(?:bc|tb|bcrt)([0-9]+)([munp]?)1/);
+            if (!match) return null;
+            const amount = match[1];
+            const multiplier = match[2];
+            const factors = { '': 100000000000, m: 100000000, u: 100000, n: 100, p: 0.1 };
+            if (!(multiplier in factors)) return null;
+            let msats;
+            if (multiplier === 'p') {
+                if (parseInt(amount, 10) % 10 !== 0) return null;
+                msats = Math.floor(parseInt(amount, 10) / 10);
+            } else {
+                msats = parseInt(amount, 10) * factors[multiplier];
+            }
+            if (!Number.isFinite(msats) || msats < 0 || msats % 1000 !== 0) return null;
+            return Math.floor(msats / 1000);
+        }
+
         // Buy Bitcoin calculations
         function calculateBuy() {
             const amountKwacha = parseFloat(document.getElementById('buy-amount').value) || 0;
@@ -1318,10 +1339,12 @@
 
             const invoiceInput = document.getElementById('buy-lightning-invoice');
             const lightningInvoice = normalizeLightningInvoice(invoiceInput ? invoiceInput.value : '');
-            if (!isValidLightningInvoice(lightningInvoice)) {
+            const expectedSats = Math.round(amountSats);
+            const invoiceSats = lightningInvoiceAmountSats(lightningInvoice);
+            if (!isValidLightningInvoice(lightningInvoice) || invoiceSats !== expectedSats) {
                 showErrorModal(
                     'Lightning Invoice Required',
-                    'Paste a valid Lightning invoice of ' + Math.round(amountSats).toLocaleString() + ' sats.'
+                    'Paste the exact Lightning invoice of ' + expectedSats.toLocaleString() + ' sats.'
                 );
                 return;
             }
