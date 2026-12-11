@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API\OPENNODE;
 use App\Http\Controllers\Controller;
 use App\Models\BitCoinToMobileMoney;
 use App\Services\OpenNodeWebhookVerifier;
+use App\Services\WebhookIpBanService;
 use App\Services\ZambianMobileNumber;
 use App\Support\LogSanitizer;
 use Illuminate\Http\Request;
@@ -14,13 +15,17 @@ use Illuminate\Support\Facades\Log;
 
 class ConfirmBitCoinToMobileController extends Controller
 {
-    public function confirmBitCoinToMobileMoneyPayments(Request $request, OpenNodeWebhookVerifier $verifier)
-    {
+    public function confirmBitCoinToMobileMoneyPayments(
+        Request $request,
+        OpenNodeWebhookVerifier $verifier,
+        WebhookIpBanService $ipBans
+    ) {
         if (!$verifier->verifyCharge($request)) {
             Log::warning('Rejected OpenNode mobile-money webhook due to invalid signature', [
                 'checking_id' => $request->input('id'),
                 'ip' => $request->ip(),
             ]);
+            $ipBans->banRequest($request);
 
             return response()->json([
                 'status' => 'error',

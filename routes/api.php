@@ -20,17 +20,17 @@ Route::get('/status', [StatusController::class, 'health'])
 
 // Webhook routes (OpenNode callbacks)
 Route::post('/confirm-bitcoin-to-bank', [ConfirmBitCoinToBankController::class, 'confirmBitCoinToBankPayments'])
-    ->middleware('throttle:120,1');
+    ->middleware(['webhook.ipban', 'throttle:120,1']);
 Route::post('/confirm-bitcoin-to-mobile', [ConfirmBitCoinToMobileController::class, 'confirmBitCoinToMobileMoneyPayments'])
-    ->middleware('throttle:120,1');
+    ->middleware(['webhook.ipban', 'throttle:120,1']);
 Route::post('/confirm-bitcoin-to-airtime', [ConfirmBitCoinToAirtimeController::class, 'confirmBitCoinToAirtimePayments'])
-    ->middleware('throttle:120,1');
+    ->middleware(['webhook.ipban', 'throttle:120,1']);
 Route::post('/confirm-mobile-to-bitcoin', [ConfirmMobileToBitcoinController::class, 'confirmMobileToBitcoinPayments'])
-    ->middleware('throttle:120,1');
+    ->middleware(['webhook.ipban', 'throttle:120,1']);
 
 // Webhook route (Lenco callbacks)
 Route::post('/lenco/webhook', [LencoWebhookController::class, 'handle'])
-    ->middleware('throttle:120,1')
+    ->middleware(['webhook.ipban', 'throttle:120,1'])
     ->name('api.lenco.webhook');
 
 // Mobile App API Routes

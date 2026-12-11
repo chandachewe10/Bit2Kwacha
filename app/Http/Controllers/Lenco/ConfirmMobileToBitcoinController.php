@@ -5,19 +5,24 @@ namespace App\Http\Controllers\Lenco;
 use App\Http\Controllers\Controller;
 use App\Models\MobileToBitcoin;
 use App\Services\OpenNodeWebhookVerifier;
+use App\Services\WebhookIpBanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class ConfirmMobileToBitcoinController extends Controller
 {
-    public function confirmMobileToBitcoinPayments(Request $request, OpenNodeWebhookVerifier $verifier)
-    {
+    public function confirmMobileToBitcoinPayments(
+        Request $request,
+        OpenNodeWebhookVerifier $verifier,
+        WebhookIpBanService $ipBans
+    ) {
         if (!$verifier->verifyWithdrawal($request)) {
             Log::warning('Rejected OpenNode withdrawal webhook due to invalid signature', [
                 'checking_id' => $request->input('id'),
                 'ip' => $request->ip(),
             ]);
+            $ipBans->banRequest($request);
 
             return response()->json([
                 'status' => 'error',

@@ -6,7 +6,9 @@ use App\Models\AirtimePurchase;
 use App\Models\BitCoinToBankAccount;
 use App\Models\BitCoinToMobileMoney;
 use App\Models\MobileToBitcoin;
+use App\Services\WebhookIpBanService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -32,6 +34,7 @@ class WebhookSignatureAndReplayTest extends TestCase
         Config::set('services.africastalking.username', 'sandbox');
         Config::set('services.africastalking.api_key', 'at_test_key');
         Config::set('services.africastalking.base_uri', 'https://api.sandbox.africastalking.com/version1');
+        Cache::flush();
     }
 
     public function test_invalid_webhook_signatures_are_rejected_across_all_endpoints(): void
@@ -82,17 +85,20 @@ class WebhookSignatureAndReplayTest extends TestCase
             'status' => 'paid',
             'hashed_order' => 'forged_signature',
         ])->assertStatus(401);
+        Cache::flush();
 
         $this->post('/api/confirm-bitcoin-to-bank', [
             'id' => 'charge_bank_1',
             'status' => 'paid',
             'hashed_order' => str_repeat('0', 64),
         ])->assertStatus(401);
+        Cache::flush();
 
         $this->post('/api/confirm-bitcoin-to-airtime', [
             'id' => 'charge_airtime_1',
             'status' => 'paid',
         ])->assertStatus(401);
+        Cache::flush();
 
         // Using charge key instead of withdrawal key must fail
         $wrongKeySig = hash_hmac('sha256', 'withdrawal_1', $this->openNodeKey);
@@ -101,6 +107,7 @@ class WebhookSignatureAndReplayTest extends TestCase
             'status' => 'confirmed',
             'hashed_order' => $wrongKeySig,
         ])->assertStatus(401);
+        Cache::flush();
 
         // Lenco webhook with tampered signature
         $lencoPayload = json_encode([
@@ -117,6 +124,7 @@ class WebhookSignatureAndReplayTest extends TestCase
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_LENCO_SIGNATURE' => 'forged_lenco_sig',
         ], $lencoPayload)->assertStatus(401);
+        Cache::flush();
 
         // Lenco webhook where body was modified after valid signature
         $validKey = hash('sha256', $this->lencoToken);
@@ -133,6 +141,47 @@ class WebhookSignatureAndReplayTest extends TestCase
         $this->assertSame('unpaid', $bankTx->fresh()->payment_status);
         $this->assertSame('unpaid', $airtimeTx->fresh()->payment_status);
         $this->assertFalse((bool) $withdrawalTx->fresh()->is_used);
+        Http::assertNothingSent();
+    }
+
+    public function test_invalid_webhook_signature_blocks_source_ip_for_thirty_minutes(): void
+    {
+        Http::fake();
+
+        BitCoinToMobileMoney::create([
+            'mobile_number' => '0961234567',
+            'amount_kwacha' => 100,
+            'amount_sats' => 4000,
+            'convenience_fee' => 5,
+            'checking_id' => 'charge_mobile_ban_1',
+            'payment_status' => 'unpaid',
+        ]);
+
+        $this->post('/api/confirm-bitcoin-to-mobile', [
+            'id' => 'charge_mobile_ban_1',
+            'status' => 'paid',
+            'hashed_order' => 'forged_signature',
+        ])->assertStatus(401)
+            ->assertJsonPath('message', 'Invalid webhook signature');
+
+        $this->assertTrue(app(WebhookIpBanService::class)->isBanned('127.0.0.1'));
+
+        // Even a later request with a valid-looking payload is blocked while banned.
+        $validSig = hash_hmac('sha256', 'charge_mobile_ban_1', $this->openNodeKey);
+        $this->post('/api/confirm-bitcoin-to-mobile', [
+            'id' => 'charge_mobile_ban_1',
+            'status' => 'paid',
+            'hashed_order' => $validSig,
+        ])->assertStatus(403)
+            ->assertJsonPath('message', 'Temporarily blocked due to invalid webhook signatures.');
+
+        // Ban also applies across other webhook endpoints.
+        $this->post('/api/confirm-bitcoin-to-bank', [
+            'id' => 'charge_bank_ban_1',
+            'status' => 'paid',
+            'hashed_order' => hash_hmac('sha256', 'charge_bank_ban_1', $this->openNodeKey),
+        ])->assertStatus(403);
+
         Http::assertNothingSent();
     }
 
