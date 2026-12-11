@@ -166,3 +166,7 @@ Route::get('/api/get-balance', [ExchangeRateController::class, 'getBalance'])
 Route::post('/api/check-lenco-balance', [SellBitcoinController::class, 'checkFloat'])
     ->middleware('throttle:30,1')
     ->name('check.lenco.balance');
+
+Route::post('/api/check-airtime-balance', [AirtimeController::class, 'checkBalance'])
+    ->middleware('throttle:30,1')
+    ->name('check.airtime.balance');

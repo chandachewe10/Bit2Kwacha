@@ -28,6 +28,115 @@ class AfricasTalkingService
     }
 
     /**
+     * Fetch the Africa's Talking account balance (read-only).
+     *
+     * Expected AT response shape:
+     * {"UserData":{"balance":"ZMW 0.9350"}}
+     *
+     * @return array{
+     *   success: bool,
+     *   available_balance?: float,
+     *   currency?: string,
+     *   raw_balance?: string,
+     *   message?: string
+     * }
+     */
+    public function getAccountBalance(): array
+    {
+        $apiKey = config('services.africastalking.api_key');
+        $username = config('services.africastalking.username');
+        $baseUri = config('services.africastalking.base_uri');
+
+        if (!$apiKey || !$username || !$baseUri) {
+            Log::error('Africa\'s Talking configuration missing for balance check');
+            return [
+                'success' => false,
+                'message' => 'Airtime balance check is not configured.',
+            ];
+        }
+
+        try {
+            $response = Http::withHeaders([
+                'apiKey' => $apiKey,
+                'Accept' => 'application/json',
+            ])->timeout(12)->get(rtrim((string) $baseUri, '/') . '/user', [
+                'username' => $username,
+            ]);
+
+            if (!$response->successful()) {
+                Log::error('Africa\'s Talking user balance API error', [
+                    'http_status' => $response->status(),
+                ]);
+
+                return [
+                    'success' => false,
+                    'message' => 'Unable to verify airtime stock right now. Please try again later.',
+                ];
+            }
+
+            $payload = $response->json();
+            $rawBalance = is_array($payload)
+                ? (string) data_get($payload, 'UserData.balance', '')
+                : '';
+
+            $parsed = $this->parseBalanceString($rawBalance);
+            if ($parsed === null) {
+                Log::error('Africa\'s Talking balance response could not be parsed', [
+                    'raw_balance' => $rawBalance !== '' ? '[present]' : '[empty]',
+                ]);
+
+                return [
+                    'success' => false,
+                    'message' => 'Unable to verify airtime stock right now. Please try again later.',
+                ];
+            }
+
+            return [
+                'success' => true,
+                'available_balance' => $parsed['amount'],
+                'currency' => $parsed['currency'],
+                'raw_balance' => $rawBalance,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Africa\'s Talking balance check exception', [
+                'error' => class_basename($e),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'Unable to verify airtime stock right now. Please try again later.',
+            ];
+        }
+    }
+
+    /**
+     * @return array{currency: string, amount: float}|null
+     */
+    public function parseBalanceString(string $rawBalance): ?array
+    {
+        $rawBalance = trim($rawBalance);
+        if ($rawBalance === '') {
+            return null;
+        }
+
+        if (preg_match('/^([A-Z]{3})\s*([0-9]+(?:\.[0-9]+)?)$/i', $rawBalance, $matches)) {
+            return [
+                'currency' => strtoupper($matches[1]),
+                'amount' => round((float) $matches[2], 4),
+            ];
+        }
+
+        if (preg_match('/([0-9]+(?:\.[0-9]+)?)/', $rawBalance, $matches)) {
+            return [
+                'currency' => 'ZMW',
+                'amount' => round((float) $matches[1], 4),
+            ];
+        }
+
+        return null;
+    }
+
+    /**
      * Send airtime via Africa's Talking API.
      *
      * @return array{success: bool, data?: array, message?: string}

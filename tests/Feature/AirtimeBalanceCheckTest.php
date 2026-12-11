@@ -1,0 +1,137 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class AirtimeBalanceCheckTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private array $createdQrFiles = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Config::set('services.africastalking.username', 'macroit');
+        Config::set('services.africastalking.api_key', 'test_at_key');
+        Config::set('services.africastalking.base_uri', 'https://api.africastalking.com/version1');
+        Config::set('services.opennode.api_key', 'test_opennode_key');
+        Config::set('services.opennode.base_uri', 'https://api.opennode.com/v1');
+        Config::set('services.opennode.airtime', 'https://bit2kwacha.example/api/confirm-bitcoin-to-airtime');
+        Config::set('services.opennode.success_url', 'https://bit2kwacha.example');
+        Config::set('services.balance_check.enabled', true);
+        Config::set('services.bitcoin.conversion_rate', 0.023);
+        Config::set('services.bitcoin.airtime_service_fee_rate', 0.02);
+        Config::set('services.bitcoin.use_open_node_exchange_rate', false);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->createdQrFiles as $file) {
+            if (is_file($file)) {
+                @unlink($file);
+            }
+        }
+        parent::tearDown();
+    }
+
+    public function test_airtime_balance_check_reports_available_stock_and_blocks_overspend(): void
+    {
+        Http::fake([
+            'https://api.africastalking.com/version1/user*' => Http::response([
+                'UserData' => ['balance' => 'ZMW 0.9350'],
+            ], 200),
+        ]);
+
+        $ok = $this->postJson('/api/check-airtime-balance', [
+            'amount_kwacha' => 0.50,
+        ]);
+        $ok->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('sufficient', true)
+            ->assertJsonPath('available_balance', 0.935)
+            ->assertJsonPath('currency', 'ZMW');
+
+        $tooMuch = $this->postJson('/api/check-airtime-balance', [
+            'amount_kwacha' => 5,
+        ]);
+        $tooMuch->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('sufficient', false)
+            ->assertJsonPath('insufficient_airtime_balance', true)
+            ->assertJsonPath('message', 'Please buy not more than 0.93 ZMW');
+    }
+
+    public function test_generate_airtime_invoice_rejects_when_at_balance_is_too_low(): void
+    {
+        Http::fake([
+            'https://api.africastalking.com/version1/user*' => Http::response([
+                'UserData' => ['balance' => 'ZMW 0.9350'],
+            ], 200),
+            'https://api.opennode.com/v1/charges' => Http::response([
+                'data' => [
+                    'id' => 'should-not-be-created',
+                    'lightning_invoice' => ['payreq' => 'lnbc1shouldnot'],
+                ],
+            ], 200),
+        ]);
+
+        $this->postJson('/api/generate-airtime-invoice', [
+            'phone' => '0961234567',
+            'amount_kwacha' => 5,
+        ])->assertStatus(422)
+            ->assertJsonPath('status', 'error')
+            ->assertJsonPath('insufficient_airtime_balance', true)
+            ->assertJsonPath('message', 'Please buy not more than 0.93 ZMW');
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/charges'));
+    }
+
+    public function test_generate_airtime_invoice_proceeds_when_at_balance_is_sufficient(): void
+    {
+        Http::fake([
+            'https://api.africastalking.com/version1/user*' => Http::response([
+                'UserData' => ['balance' => 'ZMW 25.0000'],
+            ], 200),
+            'https://api.opennode.com/v1/charges' => Http::response([
+                'data' => [
+                    'id' => 'charge_airtime_ok',
+                    'lightning_invoice' => ['payreq' => 'lnbc100n1pairtimeok'],
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->postJson('/api/generate-airtime-invoice', [
+            'phone' => '0961234567',
+            'amount_kwacha' => 5,
+        ]);
+
+        $response->assertOk()->assertJsonPath('status', 'success');
+        if ($qrPath = $response->json('qr_code_path')) {
+            $this->createdQrFiles[] = public_path('images/qrcodes/' . $qrPath);
+        }
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/charges'));
+    }
+
+    public function test_airtime_balance_check_can_be_skipped_via_config(): void
+    {
+        Config::set('services.balance_check.enabled', false);
+
+        Http::fake();
+
+        $this->postJson('/api/check-airtime-balance', [
+            'amount_kwacha' => 100,
+        ])->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('sufficient', true)
+            ->assertJsonPath('balance_check_skipped', true);
+
+        Http::assertNothingSent();
+    }
+}

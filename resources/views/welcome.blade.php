@@ -1591,10 +1591,52 @@
             btn.disabled = true;
             btn.classList.add('btn-loading');
             const originalText = btn.innerHTML;
-            btn.innerHTML = 'Generating Invoice...';
+            btn.innerHTML = 'Checking airtime stock...';
             btn.style.pointerEvents = 'none';
 
             try {
+                const balanceResponse = await fetch('{{ route("check.airtime.balance") }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        amount_kwacha: data.amount_kwacha
+                    })
+                });
+
+                let balanceResult;
+                try {
+                    balanceResult = await balanceResponse.json();
+                } catch (_) {
+                    throw new Error('Server returned an unexpected response while checking airtime stock.');
+                }
+
+                if (balanceResult.status === 'error' || balanceResult.sufficient === false) {
+                    btn.disabled = false;
+                    btn.classList.remove('btn-loading');
+                    btn.style.pointerEvents = '';
+                    btn.innerHTML = originalText;
+
+                    const available = balanceResult.available_balance != null
+                        ? Number(balanceResult.available_balance).toFixed(2)
+                        : null;
+                    const currency = balanceResult.currency || 'ZMW';
+                    const message = balanceResult.insufficient_airtime_balance && available !== null
+                        ? `Please buy not more than ${available} ${currency}`
+                        : (balanceResult.message || 'Unable to verify airtime stock right now. Please try again later.');
+
+                    showErrorModal(
+                        balanceResult.insufficient_airtime_balance ? 'Insufficient Airtime Stock' : 'Airtime Stock Check Failed',
+                        message
+                    );
+                    return;
+                }
+
+                btn.innerHTML = 'Generating Invoice...';
+
                 const invoiceResponse = await fetch('{{ route("generate.airtime.invoice") }}', {
                     method: 'POST',
                     headers: {
@@ -1618,7 +1660,20 @@
                 btn.innerHTML = originalText;
 
                 if (!invoiceResponse.ok || result.status === 'error') {
-                    showErrorModal(result.message || 'Failed to generate invoice', result.error || result.details || 'Unknown error');
+                    if (result.insufficient_airtime_balance) {
+                        const available = result.available_balance != null
+                            ? Number(result.available_balance).toFixed(2)
+                            : null;
+                        const currency = result.currency || 'ZMW';
+                        showErrorModal(
+                            'Insufficient Airtime Stock',
+                            available !== null
+                                ? `Please buy not more than ${available} ${currency}`
+                                : (result.message || 'Please buy a smaller airtime amount.')
+                        );
+                    } else {
+                        showErrorModal(result.message || 'Failed to generate invoice', result.error || result.details || 'Unknown error');
+                    }
                     return;
                 }
 

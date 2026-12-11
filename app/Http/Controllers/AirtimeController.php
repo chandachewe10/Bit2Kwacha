@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AirtimePurchase;
+use App\Services\AfricasTalkingService;
 use App\Services\BitcoinPricingService;
 use App\Services\OpenNodeService;
 use App\Services\ZambianMobileNumber;
@@ -15,8 +16,86 @@ use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class AirtimeController extends Controller
 {
-    public function generateInvoice(Request $request, BitcoinPricingService $pricing)
+    /**
+     * Read-only Africa's Talking float check used by clients before invoice generation.
+     */
+    public function checkBalance(Request $request, AfricasTalkingService $africastalking)
     {
+        $validated = $request->validate([
+            'amount_kwacha' => 'nullable|numeric|min:0',
+        ]);
+
+        $requiredAmount = isset($validated['amount_kwacha']) ? (float) $validated['amount_kwacha'] : null;
+        $result = $this->checkAtBalance($africastalking, $requiredAmount);
+
+        $statusCode = $result['status'] === 'success' ? 200 : 503;
+
+        return response()->json($result, $statusCode);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function checkAtBalance(AfricasTalkingService $africastalking, ?float $requiredAmount = null): array
+    {
+        if (!config('services.balance_check.enabled', true)) {
+            $result = [
+                'status' => 'success',
+                'balance_check_skipped' => true,
+                'currency' => 'ZMW',
+            ];
+
+            if ($requiredAmount !== null) {
+                $result['sufficient'] = true;
+                $result['required_amount'] = round($requiredAmount, 2);
+            }
+
+            return $result;
+        }
+
+        $balance = $africastalking->getAccountBalance();
+        if (!($balance['success'] ?? false)) {
+            return [
+                'status' => 'error',
+                'message' => $balance['message'] ?? 'Unable to verify airtime stock right now. Please try again later.',
+            ];
+        }
+
+        $available = round((float) ($balance['available_balance'] ?? 0), 4);
+        $currency = (string) ($balance['currency'] ?? 'ZMW');
+
+        $result = [
+            'status' => 'success',
+            'available_balance' => $available,
+            'currency' => $currency,
+        ];
+
+        if ($requiredAmount !== null) {
+            $required = round($requiredAmount, 2);
+            $sufficient = $available + 0.0001 >= $required;
+            $result['sufficient'] = $sufficient;
+            $result['required_amount'] = $required;
+
+            if (!$sufficient) {
+                // Floor to 2dp so the suggested max never exceeds true available stock.
+                $displayMax = number_format(floor($available * 100) / 100, 2, '.', '');
+                $result['insufficient_airtime_balance'] = true;
+                $result['message'] = sprintf(
+                    'Please buy not more than %s %s',
+                    $displayMax,
+                    $currency
+                );
+            }
+        }
+
+        return $result;
+    }
+
+    public function generateInvoice(
+        Request $request,
+        BitcoinPricingService $pricing,
+        AfricasTalkingService $africastalking
+    ) {
         try {
             $data = $request->validate([
                 'phone' => 'required|string|max:20',
@@ -34,6 +113,18 @@ class AirtimeController extends Controller
                     'status' => 'error',
                     'message' => 'Invoice satoshi total does not match current exchange rates. Please refresh and try again.',
                 ], 422);
+            }
+
+            $floatCheck = $this->checkAtBalance($africastalking, (float) $serverCalc['amount_kwacha']);
+            if (($floatCheck['status'] ?? '') !== 'success' || ($floatCheck['sufficient'] ?? true) === false) {
+                return response()->json([
+                    'status' => 'error',
+                    'insufficient_airtime_balance' => (bool) ($floatCheck['insufficient_airtime_balance'] ?? false),
+                    'available_balance' => $floatCheck['available_balance'] ?? null,
+                    'currency' => $floatCheck['currency'] ?? 'ZMW',
+                    'message' => $floatCheck['message']
+                        ?? 'Unable to verify airtime stock right now. Please try again later.',
+                ], !empty($floatCheck['insufficient_airtime_balance']) ? 422 : 503);
             }
 
             $apiKey = config('services.opennode.api_key');
