@@ -22,6 +22,11 @@ export const exchangeService = {
     return response.data;
   },
 
+  async checkAirtimeBalance(amountKwacha) {
+    const response = await api.post(apiEndpoints.checkAirtimeBalance, { amount_kwacha: amountKwacha });
+    return response.data;
+  },
+
   async resolveMobileMoney(phone) {
     const response = await api.post(apiEndpoints.resolveMobileMoney, { phone });
     return response.data.data;

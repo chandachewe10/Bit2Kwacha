@@ -49,6 +49,9 @@ Route::post('/resolve-mobile-money', [MobileMoneyController::class, 'resolve'])
 Route::post('/check-lenco-balance', [SellBitcoinController::class, 'checkFloat'])
     ->middleware('throttle:30,1')
     ->name('api.check.lenco.balance');
+Route::post('/check-airtime-balance', [AirtimeController::class, 'checkBalance'])
+    ->middleware('throttle:30,1')
+    ->name('api.check.airtime.balance');
 Route::post('/generate-invoice', [SellBitcoinController::class, 'generateInvoice'])
     ->middleware([ResolveZambianMobileMoneyRecipient::class, 'throttle:20,1'])
     ->name('api.generate.invoice');

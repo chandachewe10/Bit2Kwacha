@@ -81,6 +81,22 @@ export default function AirtimeScreen() {
     setLoading(true);
 
     try {
+      const balanceCheck = await exchangeService.checkAirtimeBalance(calculations.amountKwacha);
+      if (balanceCheck.status === 'error' || balanceCheck.sufficient === false) {
+        const available = balanceCheck.available_balance != null
+          ? Number(balanceCheck.available_balance).toFixed(2)
+          : null;
+        const currency = balanceCheck.currency || 'ZMW';
+        const message = balanceCheck.insufficient_airtime_balance && available !== null
+          ? `Please buy not more than ${available} ${currency}`
+          : (balanceCheck.message || 'Unable to verify airtime stock right now. Please try again later.');
+        Alert.alert(
+          balanceCheck.insufficient_airtime_balance ? 'Insufficient Airtime Stock' : 'Airtime Stock Check Failed',
+          message
+        );
+        return;
+      }
+
       const data = {
         phone,
         amount_kwacha: calculations.amountKwacha,
@@ -92,8 +108,16 @@ export default function AirtimeScreen() {
       const result = await exchangeService.generateAirtimeInvoice(data);
 
       if (result.status === 'error') {
-        Alert.alert('Error', result.message || 'Failed to generate invoice');
-        setLoading(false);
+        const available = result.available_balance != null
+          ? Number(result.available_balance).toFixed(2)
+          : null;
+        const currency = result.currency || 'ZMW';
+        Alert.alert(
+          result.insufficient_airtime_balance ? 'Insufficient Airtime Stock' : 'Error',
+          result.insufficient_airtime_balance && available !== null
+            ? `Please buy not more than ${available} ${currency}`
+            : (result.message || 'Failed to generate invoice')
+        );
         return;
       }
 
@@ -102,7 +126,21 @@ export default function AirtimeScreen() {
         setInvoiceModal(true);
       }
     } catch (error) {
-      Alert.alert('Error', error.message || 'An error occurred. Please try again.');
+      const apiData = error.response?.data;
+      if (apiData?.insufficient_airtime_balance) {
+        const available = apiData.available_balance != null
+          ? Number(apiData.available_balance).toFixed(2)
+          : null;
+        const currency = apiData.currency || 'ZMW';
+        Alert.alert(
+          'Insufficient Airtime Stock',
+          available !== null
+            ? `Please buy not more than ${available} ${currency}`
+            : (apiData.message || 'Please buy a smaller airtime amount.')
+        );
+      } else {
+        Alert.alert('Error', apiData?.message || error.message || 'An error occurred. Please try again.');
+      }
     } finally {
       setLoading(false);
     }

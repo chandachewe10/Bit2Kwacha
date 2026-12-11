@@ -31,6 +31,7 @@ export const apiEndpoints = {
     exchangeRates: "/api/exchange-rates",
     checkBalance: "/api/check-balance",
     checkLencoBalance: "/api/check-lenco-balance",
+    checkAirtimeBalance: "/api/check-airtime-balance",
     resolveMobileMoney: "/api/resolve-mobile-money",
     generateInvoice: "/api/generate-invoice",
     generateAirtimeInvoice: "/api/generate-airtime-invoice",
