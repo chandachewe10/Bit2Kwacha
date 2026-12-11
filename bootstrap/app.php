@@ -15,6 +15,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(prepend: [
             \App\Http\Middleware\CorsMiddleware::class,
         ]);
+
+        $middleware->alias([
+            'webhook.ipban' => \App\Http\Middleware\RejectBannedWebhookIp::class,
+        ]);
         
         // Exclude API routes from CSRF verification
         $middleware->validateCsrfTokens(except: [

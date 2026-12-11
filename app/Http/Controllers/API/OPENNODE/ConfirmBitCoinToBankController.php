@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API\OPENNODE;
 use App\Http\Controllers\Controller;
 use App\Models\BitCoinToBankAccount;
 use App\Services\OpenNodeWebhookVerifier;
+use App\Services\WebhookIpBanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -12,13 +13,17 @@ use Illuminate\Support\Facades\Log;
 
 class ConfirmBitCoinToBankController extends Controller
 {
-    public function confirmBitCoinToBankPayments(Request $request, OpenNodeWebhookVerifier $verifier)
-    {
+    public function confirmBitCoinToBankPayments(
+        Request $request,
+        OpenNodeWebhookVerifier $verifier,
+        WebhookIpBanService $ipBans
+    ) {
         if (!$verifier->verifyCharge($request)) {
             Log::warning('Rejected OpenNode bank webhook due to invalid signature', [
                 'checking_id' => $request->input('id'),
                 'ip' => $request->ip(),
             ]);
+            $ipBans->banRequest($request);
 
             return response()->json([
                 'status' => 'error',

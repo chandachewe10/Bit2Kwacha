@@ -6,18 +6,20 @@ use App\Http\Controllers\Controller;
 use App\Models\BitCoinToBankAccount;
 use App\Models\BitCoinToMobileMoney;
 use App\Services\LencoWebhookVerifier;
+use App\Services\WebhookIpBanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class LencoWebhookController extends Controller
 {
-    public function handle(Request $request, LencoWebhookVerifier $verifier)
+    public function handle(Request $request, LencoWebhookVerifier $verifier, WebhookIpBanService $ipBans)
     {
         if (!$verifier->verify($request)) {
             Log::warning('Rejected Lenco webhook due to invalid signature', [
                 'ip' => $request->ip(),
             ]);
+            $ipBans->banRequest($request);
 
             return response()->json([
                 'status' => 'error',
