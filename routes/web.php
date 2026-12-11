@@ -51,12 +51,6 @@ $prepareBuyCheckout = function (
     ]);
 
     $lightningInvoice = LightningInvoice::normalize($validated['lightning_invoice']);
-    if (!LightningInvoice::isValid($lightningInvoice)) {
-        $message = 'Please paste a valid Lightning invoice for the sats you intend to buy.';
-        throw ValidationException::withMessages([
-            'lightning_invoice' => $message,
-        ]);
-    }
 
     try {
         $resolved = $lenco->resolve($validated['phone']);
@@ -86,6 +80,14 @@ $prepareBuyCheckout = function (
     }
 
     $calculated = $pricing->calculateBuyFromKwacha((float) $validated['amount_kwacha']);
+
+    $invoiceCheck = LightningInvoice::assertExactSats($lightningInvoice, (int) $calculated['amount_sats']);
+    if (!($invoiceCheck['ok'] ?? false)) {
+        throw ValidationException::withMessages([
+            'lightning_invoice' => $invoiceCheck['message']
+                ?? ('Paste the exact Lightning invoice of ' . number_format((int) $calculated['amount_sats']) . ' sats.'),
+        ]);
+    }
 
     $data = array_merge($calculated, [
         'reference' => 'b2k-' . Str::uuid()->toString(),

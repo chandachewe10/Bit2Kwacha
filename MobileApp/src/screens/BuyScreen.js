@@ -20,6 +20,27 @@ function isValidLightningInvoice(raw) {
   return /^ln(bc|tb|bcrt)[0-9a-z]+$/i.test(invoice) && invoice.length >= 50;
 }
 
+function lightningInvoiceAmountSats(raw) {
+  const invoice = normalizeLightningInvoice(raw).toLowerCase();
+  if (!invoice || !/^ln(?:bc|tb|bcrt)/.test(invoice)) return null;
+  // Amountful HRP only; amountless (lnbc1…) fails the match below.
+  const match = invoice.match(/^ln(?:bc|tb|bcrt)([0-9]+)([munp]?)1/);
+  if (!match) return null;
+  const amount = match[1];
+  const multiplier = match[2];
+  const factors = { '': 100000000000, m: 100000000, u: 100000, n: 100, p: 0.1 };
+  if (!(multiplier in factors)) return null;
+  let msats;
+  if (multiplier === 'p') {
+    if (parseInt(amount, 10) % 10 !== 0) return null;
+    msats = Math.floor(parseInt(amount, 10) / 10);
+  } else {
+    msats = parseInt(amount, 10) * factors[multiplier];
+  }
+  if (!Number.isFinite(msats) || msats < 0 || msats % 1000 !== 0) return null;
+  return Math.floor(msats / 1000);
+}
+
 export default function BuyScreen() {
   const [phone, setPhone] = useState('');
   const [recipient, setRecipient] = useState(null);
@@ -65,8 +86,10 @@ export default function BuyScreen() {
       return;
     }
     if (!calculations) { Alert.alert('Error', 'Please wait for calculations to complete'); return; }
-    if (!isValidLightningInvoice(lightningInvoice)) {
-      Alert.alert('Lightning Invoice Required', `Paste a valid Lightning invoice for ${Math.round(calculations.amountSats).toLocaleString()} sats.`);
+    const expectedSats = Math.round(calculations.amountSats);
+    const invoiceSats = lightningInvoiceAmountSats(lightningInvoice);
+    if (!isValidLightningInvoice(lightningInvoice) || invoiceSats !== expectedSats) {
+      Alert.alert('Lightning Invoice Required', `Paste the exact Lightning invoice of ${expectedSats.toLocaleString()} sats.`);
       return;
     }
 
