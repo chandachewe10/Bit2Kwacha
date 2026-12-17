@@ -18,8 +18,18 @@ class AirtimeBalanceCheckTest extends TestCase
         parent::setUp();
 
         Config::set('services.africastalking.username', 'macroit');
-        Config::set('services.africastalking.api_key', 'test_at_key');
+        Config::set('services.africastalking.api_key', 'test_at_zm_key');
         Config::set('services.africastalking.base_uri', 'https://api.africastalking.com/version1');
+        Config::set('services.africastalking.zambia', [
+            'username' => 'macroit',
+            'api_key' => 'test_at_zm_key',
+            'base_uri' => 'https://api.africastalking.com/version1',
+        ]);
+        Config::set('services.africastalking.malawi', [
+            'username' => 'bit2kwacha_mw',
+            'api_key' => 'test_at_mw_key',
+            'base_uri' => 'https://api.africastalking.com/version1',
+        ]);
         Config::set('services.opennode.api_key', 'test_opennode_key');
         Config::set('services.opennode.base_uri', 'https://api.opennode.com/v1');
         Config::set('services.opennode.airtime', 'https://bit2kwacha.example/api/confirm-bitcoin-to-airtime');
@@ -160,6 +170,12 @@ class AirtimeBalanceCheckTest extends TestCase
             ->assertJsonPath('sufficient', true)
             ->assertJsonPath('currency', 'MWK');
 
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), '/user')
+                && $request->header('apiKey')[0] === 'test_at_mw_key'
+                && ($request['username'] ?? null) === 'bit2kwacha_mw';
+        });
+
         $response = $this->postJson('/api/generate-airtime-invoice', [
             'phone' => '0999123456',
             'amount_kwacha' => 1000,
@@ -205,20 +221,44 @@ class AirtimeBalanceCheckTest extends TestCase
             ->assertJsonPath('status', 'error');
     }
 
-    public function test_airtime_balance_rejects_currency_mismatch(): void
+    public function test_airtime_balance_rejects_when_malawi_credentials_missing(): void
     {
-        Http::fake([
-            'https://api.africastalking.com/version1/user*' => Http::response([
-                'UserData' => ['balance' => 'ZMW 25.0000'],
-            ], 200),
+        Config::set('services.africastalking.malawi', [
+            'username' => '',
+            'api_key' => '',
+            'base_uri' => 'https://api.africastalking.com/version1',
         ]);
+
+        Http::fake();
 
         $this->postJson('/api/check-airtime-balance', [
             'amount_kwacha' => 1000,
             'currency' => 'MWK',
         ])->assertStatus(503)
             ->assertJsonPath('status', 'error')
-            ->assertJsonPath('currency', 'ZMW')
-            ->assertJsonPath('requested_currency', 'MWK');
+            ->assertJsonPath('message', 'Airtime balance check is not configured.');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_zmw_balance_check_uses_zambia_credentials(): void
+    {
+        Http::fake([
+            'https://api.africastalking.com/version1/user*' => Http::response([
+                'UserData' => ['balance' => 'ZMW 10.0000'],
+            ], 200),
+        ]);
+
+        $this->postJson('/api/check-airtime-balance', [
+            'amount_kwacha' => 5,
+            'currency' => 'ZMW',
+        ])->assertOk()
+            ->assertJsonPath('currency', 'ZMW');
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), '/user')
+                && $request->header('apiKey')[0] === 'test_at_zm_key'
+                && ($request['username'] ?? null) === 'macroit';
+        });
     }
 }

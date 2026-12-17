@@ -66,7 +66,7 @@ class AirtimeController extends Controller
             return $result;
         }
 
-        $balance = $africastalking->getAccountBalance();
+        $balance = $africastalking->getAccountBalance($currency);
         if (!($balance['success'] ?? false)) {
             return [
                 'status' => 'error',
@@ -75,7 +75,7 @@ class AirtimeController extends Controller
         }
 
         $available = round((float) ($balance['available_balance'] ?? 0), 4);
-        $balanceCurrency = strtoupper((string) ($balance['currency'] ?? 'ZMW'));
+        $balanceCurrency = strtoupper((string) ($balance['currency'] ?? $currency));
 
         if ($balanceCurrency !== $currency) {
             return [
@@ -83,8 +83,8 @@ class AirtimeController extends Controller
                 'currency' => $balanceCurrency,
                 'requested_currency' => $currency,
                 'message' => sprintf(
-                    'Airtime stock is currently available in %s only. Please choose %s or try again later.',
-                    $balanceCurrency,
+                    'Airtime stock for %s could not be verified (provider reported %s). Please try again later.',
+                    $currency,
                     $balanceCurrency
                 ),
             ];
