@@ -73,12 +73,24 @@ return [
     ],
     'bitcoin' => [
         'conversion_rate' => env('BITCOIN_CONVERSION_RATE', 0.023),
+        'mwk_conversion_rate' => env('BITCOIN_MWK_CONVERSION_RATE', 0.78),
         'service_fee_rate' => env('BITCOIN_SERVICE_FEE_RATE', 0.05),
         'sell_service_fee_rate' => env('BITCOIN_SELL_SERVICE_FEE_RATE', 0.05),
         'buy_network_fee' => env('BITCOIN_BUY_NETWORK_FEE', 1),
         'sell_network_fee' => env('BITCOIN_SELL_NETWORK_FEE', 10),
         'airtime_service_fee_rate' => env('AIRTIME_SERVICE_FEE_RATE', 0.02),
         'use_open_node_exchange_rate' => filter_var(env('USE_OPENNODE_EXCHANGE_RATE', false), FILTER_VALIDATE_BOOLEAN),
+        'airtime_limits' => [
+            'ZMW' => [
+                'min' => (float) env('AIRTIME_ZMW_MIN', 5),
+                'max' => (float) env('AIRTIME_ZMW_MAX', 1000),
+            ],
+            // Africa's Talking Malawi: Airtel 368-73500, TNM 300-30000
+            'MWK' => [
+                'min' => (float) env('AIRTIME_MWK_MIN', 500),
+                'max' => (float) env('AIRTIME_MWK_MAX', 30000),
+            ],
+        ],
     ],
     'status' => [
         'cache_seconds' => max(15, (int) env('STATUS_CACHE_SECONDS', 45)),

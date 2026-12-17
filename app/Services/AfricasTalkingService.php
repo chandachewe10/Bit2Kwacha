@@ -8,20 +8,36 @@ use Illuminate\Support\Facades\Log;
 
 class AfricasTalkingService
 {
-    public function formatPhoneNumber(string $phone): string
+    public function formatPhoneNumber(string $phone, string $currency = 'ZMW'): string
     {
+        $currency = strtoupper($currency);
+
+        if ($currency === 'MWK') {
+            return MalawianMobileNumber::toE164($phone);
+        }
+
+        if ($currency === 'ZMW') {
+            try {
+                return ZambianMobileNumber::toE164($phone);
+            } catch (\InvalidArgumentException) {
+                // Fall through to legacy formatting for already-normalized numbers.
+            }
+        }
+
         $digits = preg_replace('/\D/', '', $phone);
 
-        if (str_starts_with($digits, '260')) {
+        if (str_starts_with($digits, '260') || str_starts_with($digits, '265')) {
             return '+' . $digits;
         }
 
         if (str_starts_with($digits, '0')) {
-            return '+260' . substr($digits, 1);
+            $countryCode = $currency === 'MWK' ? '265' : '260';
+            return '+' . $countryCode . substr($digits, 1);
         }
 
         if (strlen($digits) === 9) {
-            return '+260' . $digits;
+            $countryCode = $currency === 'MWK' ? '265' : '260';
+            return '+' . $countryCode . $digits;
         }
 
         return '+' . $digits;
@@ -139,10 +155,16 @@ class AfricasTalkingService
     /**
      * Send airtime via Africa's Talking API.
      *
+     * Amount format per AT docs: "(3-digit Currency Code)(space)(Decimal Value)" e.g. "MWK 500.00"
+     *
      * @return array{success: bool, data?: array, message?: string}
      */
-    public function sendAirtime(string $phoneNumber, float $amountZmw, string $idempotencyKey): array
-    {
+    public function sendAirtime(
+        string $phoneNumber,
+        float $amountFiat,
+        string $idempotencyKey,
+        string $currency = 'ZMW'
+    ): array {
         $apiKey = config('services.africastalking.api_key');
         $username = config('services.africastalking.username');
         $baseUri = config('services.africastalking.base_uri');
@@ -155,8 +177,16 @@ class AfricasTalkingService
             ];
         }
 
-        $formattedPhone = $this->formatPhoneNumber($phoneNumber);
-        $amount = sprintf('ZMW %.2f', $amountZmw);
+        $currency = strtoupper($currency);
+        if (!in_array($currency, ['ZMW', 'MWK'], true)) {
+            return [
+                'success' => false,
+                'message' => 'Unsupported airtime currency.',
+            ];
+        }
+
+        $formattedPhone = $this->formatPhoneNumber($phoneNumber, $currency);
+        $amount = sprintf('%s %.2f', $currency, $amountFiat);
 
         try {
             $response = Http::withHeaders([

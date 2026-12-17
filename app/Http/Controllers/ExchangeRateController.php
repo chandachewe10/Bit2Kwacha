@@ -34,10 +34,15 @@ class ExchangeRateController extends Controller
                 $data = $response->json();
 
                 $btcZmwRate = null;
+                $btcMwkRate = null;
                 $btcUsdRate = null;
 
                 if (isset($data['data']['BTCZMW']['ZMW'])) {
                     $btcZmwRate = (float) $data['data']['BTCZMW']['ZMW'];
+                }
+
+                if (isset($data['data']['BTCMWK']['MWK'])) {
+                    $btcMwkRate = (float) $data['data']['BTCMWK']['MWK'];
                 }
 
                 if (isset($data['data']['BTCUSD']['USD'])) {
@@ -47,11 +52,14 @@ class ExchangeRateController extends Controller
                 return response()->json([
                     'status' => 'success',
                     'btc_zmw' => $btcZmwRate,
+                    'btc_mwk' => $btcMwkRate,
                     'btc_usd' => $btcUsdRate,
                     'buy_service_fee_rate' => (float) config('services.bitcoin.service_fee_rate'),
                     'sell_service_fee_rate' => (float) config('services.bitcoin.sell_service_fee_rate'),
                     'buy_network_fee' => (float) config('services.bitcoin.buy_network_fee'),
                     'sell_network_fee' => (float) config('services.bitcoin.sell_network_fee'),
+                    'airtime_service_fee_rate' => (float) config('services.bitcoin.airtime_service_fee_rate'),
+                    'airtime_limits' => config('services.bitcoin.airtime_limits'),
                 ]);
             }
 

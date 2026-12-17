@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\MalawianMobileNumber;
 use App\Services\ZambianMobileNumber;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Config;
@@ -204,5 +205,18 @@ class MobileMoneyResolutionTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         ZambianMobileNumber::operator('0981234567');
+    }
+
+    public function test_malawian_mobile_number_helper_maps_airtel_and_tnm(): void
+    {
+        $this->assertSame('0999123456', MalawianMobileNumber::normalize('+265999123456'));
+        $this->assertSame('0888123456', MalawianMobileNumber::normalize('265888123456'));
+        $this->assertSame('0987123456', MalawianMobileNumber::normalize('0987123456'));
+        $this->assertSame('+265999123456', MalawianMobileNumber::toE164('0999123456'));
+        $this->assertSame('airtel', MalawianMobileNumber::operator('0999123456'));
+        $this->assertSame('tnm', MalawianMobileNumber::operator('0888123456'));
+
+        $this->expectException(\InvalidArgumentException::class);
+        MalawianMobileNumber::normalize('0961234567');
     }
 }

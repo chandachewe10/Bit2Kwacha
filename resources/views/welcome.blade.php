@@ -829,9 +829,17 @@
 
                 <form id="airtime-form" onsubmit="handleAirtime(event)">
                     <div class="form-group">
+                        <label class="form-label">Country / Currency</label>
+                        <select id="airtime-currency" name="currency" class="form-control" onchange="onAirtimeCurrencyChange()">
+                            <option value="ZMW" selected>Zambia (ZMW)</option>
+                            <option value="MWK">Malawi (MWK)</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
                         <label class="form-label">Phone Number</label>
-                        <input type="tel" name="phone" class="form-control" placeholder="09XXXXXXXX" required>
-                        <small
+                        <input type="tel" name="phone" id="airtime-phone" class="form-control" placeholder="09XXXXXXXX" required>
+                        <small id="airtime-phone-help"
                             style="color: var(--text-gray); font-size: 0.875rem; margin-top: 0.25rem; display: block;">
                             Phone number to receive airtime (Airtel, MTN, or Zamtel)
                         </small>
@@ -842,7 +850,7 @@
                         <div class="input-wrapper">
                             <input type="number" id="airtime-kwacha" class="form-control" placeholder="Enter amount"
                                 min="5" max="1000" step="0.01" required oninput="calculateAirtime()">
-                            <span class="input-suffix">ZMW</span>
+                            <span class="input-suffix" id="airtime-currency-suffix">ZMW</span>
                         </div>
                     </div>
 
@@ -954,9 +962,51 @@
     <script>
         // Global variables for exchange rates
         let liveConversionRate = {{ config('services.bitcoin.conversion_rate') }}; // Default fallback rate (SAT to ZMW)
+        let liveMwkConversionRate = {{ config('services.bitcoin.mwk_conversion_rate', 0.78) }}; // SAT to MWK
         let btcUsdRate = null;
         const usdToZmwRate = 24; // Approximate USD to ZMW rate (can be made configurable)
         const useOpenNodeExchangeRate = @json(config('services.bitcoin.use_open_node_exchange_rate'));
+        const airtimeLimits = @json(config('services.bitcoin.airtime_limits'));
+        const airtimeServiceFeeRate = {{ config('services.bitcoin.airtime_service_fee_rate', 0.02) }};
+
+        function getAirtimeCurrency() {
+            return (document.getElementById('airtime-currency')?.value || 'ZMW').toUpperCase();
+        }
+
+        function getAirtimeLimits(currency) {
+            const limits = airtimeLimits?.[currency] || airtimeLimits?.ZMW || { min: 5, max: 1000 };
+            return { min: Number(limits.min), max: Number(limits.max) };
+        }
+
+        function getAirtimeConversionRate(currency) {
+            return currency === 'MWK' ? liveMwkConversionRate : liveConversionRate;
+        }
+
+        function onAirtimeCurrencyChange() {
+            const currency = getAirtimeCurrency();
+            const limits = getAirtimeLimits(currency);
+            const amountInput = document.getElementById('airtime-kwacha');
+            const suffix = document.getElementById('airtime-currency-suffix');
+            const phoneHelp = document.getElementById('airtime-phone-help');
+            const phoneInput = document.getElementById('airtime-phone');
+
+            if (suffix) suffix.textContent = currency;
+            if (amountInput) {
+                amountInput.min = limits.min;
+                amountInput.max = limits.max;
+            }
+            if (phoneHelp) {
+                phoneHelp.textContent = currency === 'MWK'
+                    ? 'Phone number to receive airtime (Airtel or TNM Malawi)'
+                    : 'Phone number to receive airtime (Airtel, MTN, or Zamtel)';
+            }
+            if (phoneInput) {
+                phoneInput.placeholder = currency === 'MWK' ? '099XXXXXXX' : '09XXXXXXXX';
+            }
+
+            updateRateDisplay();
+            calculateAirtime();
+        }
 
         // Fetch live exchange rates on page load
         async function fetchExchangeRates() {
@@ -978,6 +1028,15 @@
                         liveConversionRate = (btcUsdRate * usdToZmwRate) / 100000000;
                     }
 
+                    // OpenNode BTCMWK: 1 BTC = result.btc_mwk MWK
+                    if (result.btc_mwk) {
+                        liveMwkConversionRate = result.btc_mwk / 100000000;
+                    }
+
+                    if (result.airtime_limits) {
+                        Object.assign(airtimeLimits, result.airtime_limits);
+                    }
+
                     // Update rate display
                     updateRateDisplay();
 
@@ -990,10 +1049,7 @@
                     if (sellAmount && parseFloat(sellAmount) >= 500) {
                         calculateSell();
                     }
-                    const airtimeAmount = document.getElementById('airtime-kwacha').value;
-                    if (airtimeAmount && parseFloat(airtimeAmount) >= 5 && parseFloat(airtimeAmount) <= 100) {
-                        calculateAirtime();
-                    }
+                    calculateAirtime();
                 } else {
                     console.warn('Failed to fetch exchange rates, using default rate');
                 }
@@ -1007,7 +1063,10 @@
         function updateRateDisplay() {
             const buyRateText = `Rate: 1 ZMW = ~${(1 / liveConversionRate).toFixed(2)} SATS | Min: 1 ZMW`;
             const sellRateText = `Rate: 1 SAT = ${liveConversionRate.toFixed(4)} ZMW | Min: 500 SATS`;
-            const airtimeRateText = `Rate: 1 SAT = ${liveConversionRate.toFixed(4)} ZMW | Min: 5 ZMW | Max: 1,000 ZMW`;
+            const airtimeCurrency = getAirtimeCurrency();
+            const airtimeRate = getAirtimeConversionRate(airtimeCurrency);
+            const airtimeBound = getAirtimeLimits(airtimeCurrency);
+            const airtimeRateText = `Rate: 1 SAT = ${airtimeRate.toFixed(4)} ${airtimeCurrency} | Min: ${airtimeBound.min.toLocaleString()} ${airtimeCurrency} | Max: ${airtimeBound.max.toLocaleString()} ${airtimeCurrency}`;
 
             const buyInfoBadge = document.querySelector('#buy-card .info-badge span');
             const sellInfoBadge = document.querySelector('#sell-card .info-badge span');
@@ -1288,21 +1347,22 @@
 
         // Buy Airtime calculations
         function calculateAirtime() {
+            const currency = getAirtimeCurrency();
+            const limits = getAirtimeLimits(currency);
             const amountKwacha = parseFloat(document.getElementById('airtime-kwacha').value) || 0;
 
-            if (amountKwacha < 5 || amountKwacha > 1000) {
+            if (amountKwacha < limits.min || amountKwacha > limits.max) {
                 document.getElementById('airtime-calc').style.display = 'none';
                 return;
             }
 
-            const serviceFeeRate = {{ config('services.bitcoin.airtime_service_fee_rate', 0.02) }};
-            const conversionRate = liveConversionRate;
+            const conversionRate = getAirtimeConversionRate(currency);
             const amountSats = amountKwacha / conversionRate;
-            const serviceFee = amountSats * serviceFeeRate;
+            const serviceFee = amountSats * airtimeServiceFeeRate;
             const totalSats = Math.round(amountSats + serviceFee);
             const amountBtc = totalSats / 100000000;
 
-            document.getElementById('airtime-kwacha-display').textContent = amountKwacha.toFixed(2) + ' ZMW';
+            document.getElementById('airtime-kwacha-display').textContent = amountKwacha.toFixed(2) + ' ' + currency;
             document.getElementById('airtime-total-display').textContent = totalSats.toLocaleString() + ' SATS';
             document.getElementById('airtime-sats-display').value = totalSats.toLocaleString();
 
@@ -1590,9 +1650,11 @@
             const formData = new FormData(form);
             const btn = document.getElementById('airtime-btn');
 
+            const currency = getAirtimeCurrency();
+            const limits = getAirtimeLimits(currency);
             const amountKwacha = parseFloat(document.getElementById('airtime-kwacha').value);
-            if (!amountKwacha || amountKwacha < 5 || amountKwacha > 1000) {
-                alert('Please enter an airtime amount between 5 and 1000 ZMW');
+            if (!amountKwacha || amountKwacha < limits.min || amountKwacha > limits.max) {
+                alert(`Please enter an airtime amount between ${limits.min.toLocaleString()} and ${limits.max.toLocaleString()} ${currency}`);
                 return;
             }
 
@@ -1600,6 +1662,7 @@
 
             const data = {
                 phone: formData.get('phone') || '',
+                currency,
                 amount_kwacha: parseFloat(document.getElementById('airtime-kwacha-hidden').value),
                 amount_sats: parseFloat(document.getElementById('airtime-sats-hidden').value),
                 amount_btc: parseFloat(document.getElementById('airtime-btc').value),
@@ -1626,7 +1689,8 @@
                         'Accept': 'application/json'
                     },
                     body: JSON.stringify({
-                        amount_kwacha: data.amount_kwacha
+                        amount_kwacha: data.amount_kwacha,
+                        currency: data.currency
                     })
                 });
 
@@ -1646,9 +1710,9 @@
                     const available = balanceResult.available_balance != null
                         ? Number(balanceResult.available_balance).toFixed(2)
                         : null;
-                    const currency = balanceResult.currency || 'ZMW';
+                    const stockCurrency = balanceResult.currency || data.currency;
                     const message = balanceResult.insufficient_airtime_balance && available !== null
-                        ? `Please buy not more than ${available} ${currency}`
+                        ? `Please buy not more than ${available} ${stockCurrency}`
                         : (balanceResult.message || 'Unable to verify airtime stock right now. Please try again later.');
 
                     showErrorModal(
@@ -1687,11 +1751,11 @@
                         const available = result.available_balance != null
                             ? Number(result.available_balance).toFixed(2)
                             : null;
-                        const currency = result.currency || 'ZMW';
+                        const stockCurrency = result.currency || data.currency;
                         showErrorModal(
                             'Insufficient Airtime Stock',
                             available !== null
-                                ? `Please buy not more than ${available} ${currency}`
+                                ? `Please buy not more than ${available} ${stockCurrency}`
                                 : (result.message || 'Please buy a smaller airtime amount.')
                         );
                     } else {
@@ -1781,6 +1845,7 @@
             const modalBody = document.getElementById('modalBody');
             const phone = document.querySelector('#airtime-form [name="phone"]').value;
             const bolt11 = String(data.bolt11 || '');
+            const currency = data.currency || getAirtimeCurrency();
 
             modalBody.innerHTML = `
                 <div class="success-icon">
@@ -1788,7 +1853,7 @@
                 </div>
                 <h4 style="text-align: center; margin-bottom: 1rem;">Airtime Invoice Generated!</h4>
                 <p style="text-align: center; color: var(--text-gray); margin-bottom: 1.5rem;">
-                    Scan the QR code with your Lightning wallet to pay. You'll receive ${escapeHtml(data.amount_kwacha)} ZMW airtime on ${escapeHtml(phone)}
+                    Scan the QR code with your Lightning wallet to pay. You'll receive ${escapeHtml(data.amount_kwacha)} ${escapeHtml(currency)} airtime on ${escapeHtml(phone)}
                 </p>
                 ${data.qr_code_url ? `<div class="qr-code-container"><img src="${escapeHtml(data.qr_code_url)}" alt="Lightning Invoice QR Code"></div>` : ''}
                 <a href="lightning:${encodeURIComponent(bolt11)}" class="btn-primary" style="display: block; text-align: center; text-decoration: none; margin-bottom: 1rem;" onclick="event.preventDefault(); openInWallet(${escapeHtml(JSON.stringify(bolt11))})">

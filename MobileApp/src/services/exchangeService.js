@@ -22,8 +22,11 @@ export const exchangeService = {
     return response.data;
   },
 
-  async checkAirtimeBalance(amountKwacha) {
-    const response = await api.post(apiEndpoints.checkAirtimeBalance, { amount_kwacha: amountKwacha });
+  async checkAirtimeBalance(amountKwacha, currency = 'ZMW') {
+    const response = await api.post(apiEndpoints.checkAirtimeBalance, {
+      amount_kwacha: amountKwacha,
+      currency,
+    });
     return response.data;
   },
 

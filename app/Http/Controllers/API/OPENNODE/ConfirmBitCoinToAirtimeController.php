@@ -121,10 +121,13 @@ class ConfirmBitCoinToAirtimeController extends Controller
             if ($outcome['state'] === 'ready_to_send') {
                 $idempotencyKey = 'airtime-' . $payment->id . '-' . $payment->checking_id;
 
+                $currency = strtoupper((string) ($payment->currency ?: 'ZMW'));
+
                 $result = $africasTalking->sendAirtime(
                     $payment->mobile_number,
                     (float) $payment->amount_kwacha,
-                    $idempotencyKey
+                    $idempotencyKey,
+                    $currency
                 );
 
                 $responseData = $result['data'] ?? [];
