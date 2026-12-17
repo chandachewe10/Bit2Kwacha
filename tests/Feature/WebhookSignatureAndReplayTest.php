@@ -34,6 +34,16 @@ class WebhookSignatureAndReplayTest extends TestCase
         Config::set('services.africastalking.username', 'sandbox');
         Config::set('services.africastalking.api_key', 'at_test_key');
         Config::set('services.africastalking.base_uri', 'https://api.sandbox.africastalking.com/version1');
+        Config::set('services.africastalking.zambia', [
+            'username' => 'sandbox',
+            'api_key' => 'at_test_key',
+            'base_uri' => 'https://api.sandbox.africastalking.com/version1',
+        ]);
+        Config::set('services.africastalking.malawi', [
+            'username' => 'sandbox_mw',
+            'api_key' => 'at_test_mw_key',
+            'base_uri' => 'https://api.sandbox.africastalking.com/version1',
+        ]);
         Cache::flush();
     }
 
@@ -405,7 +415,9 @@ class WebhookSignatureAndReplayTest extends TestCase
             $first = $recipients[0] ?? [];
 
             return ($first['phoneNumber'] ?? null) === '+265999123456'
-                && ($first['amount'] ?? null) === 'MWK 1000.00';
+                && ($first['amount'] ?? null) === 'MWK 1000.00'
+                && $request->header('apiKey')[0] === 'at_test_mw_key'
+                && ($request['username'] ?? null) === 'sandbox_mw';
         });
 
         // OpenNode withdrawal confirmation + duplicate protection

@@ -36,9 +36,20 @@ return [
         ),
     ],
     'africastalking' => [
-        'username' => env('AT_USERNAME'),
-        'api_key' => env('AT_API_KEY'),
+        // Legacy/default keys remain Zambia (ZMW). Prefer AT_ZM_* when set.
+        'username' => env('AT_ZM_USERNAME', env('AT_USERNAME')),
+        'api_key' => env('AT_ZM_API_KEY', env('AT_API_KEY')),
         'base_uri' => env('AT_BASE_URI', 'https://api.africastalking.com/version1'),
+        'zambia' => [
+            'username' => env('AT_ZM_USERNAME', env('AT_USERNAME')),
+            'api_key' => env('AT_ZM_API_KEY', env('AT_API_KEY')),
+            'base_uri' => env('AT_ZM_BASE_URI', env('AT_BASE_URI', 'https://api.africastalking.com/version1')),
+        ],
+        'malawi' => [
+            'username' => env('AT_MW_USERNAME'),
+            'api_key' => env('AT_MW_API_KEY'),
+            'base_uri' => env('AT_MW_BASE_URI', env('AT_BASE_URI', 'https://api.africastalking.com/version1')),
+        ],
     ],
     'lenco' => [
         'token' => env('LENCO_TOKEN'),
