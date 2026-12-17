@@ -109,42 +109,76 @@ class AfricasTalkingService
             ];
         }
 
+        $requestedCurrency = strtoupper($currency);
+
         try {
+            $url = rtrim($credentials['base_uri'], '/') . '/user';
+
+            Log::info('Africa\'s Talking balance request', [
+                'requested_currency' => $requestedCurrency,
+                'country' => $credentials['country'],
+                'username' => $credentials['username'],
+                'url' => $url,
+            ]);
+
             $response = Http::withHeaders([
                 'apiKey' => $credentials['api_key'],
                 'Accept' => 'application/json',
-            ])->timeout(12)->get(rtrim($credentials['base_uri'], '/') . '/user', [
+            ])->timeout(12)->get($url, [
                 'username' => $credentials['username'],
+            ]);
+
+            $rawBody = $response->body();
+            $payload = $response->json();
+            if (!is_array($payload)) {
+                $payload = null;
+            }
+
+            // Log the exact AT payload (never the apiKey).
+            Log::info('Africa\'s Talking balance response', [
+                'requested_currency' => $requestedCurrency,
+                'country' => $credentials['country'],
+                'username' => $credentials['username'],
+                'http_status' => $response->status(),
+                'successful' => $response->successful(),
+                'payload' => $payload,
+                'raw_body' => $payload === null ? mb_substr($rawBody, 0, 2000) : null,
             ]);
 
             if (!$response->successful()) {
                 Log::error('Africa\'s Talking user balance API error', [
                     'http_status' => $response->status(),
                     'country' => $credentials['country'],
-                    'currency' => strtoupper($currency),
+                    'currency' => $requestedCurrency,
+                    'payload' => $payload,
+                    'raw_body' => $payload === null ? mb_substr($rawBody, 0, 2000) : null,
                 ]);
 
                 return [
                     'success' => false,
                     'message' => 'Unable to verify airtime stock right now. Please try again later.',
+                    'at_http_status' => $response->status(),
+                    'at_payload' => $payload,
                 ];
             }
 
-            $payload = $response->json();
             $rawBalance = is_array($payload)
                 ? (string) data_get($payload, 'UserData.balance', '')
                 : '';
 
-            $parsed = $this->parseBalanceString($rawBalance, strtoupper($currency));
+            $parsed = $this->parseBalanceString($rawBalance, $requestedCurrency);
             if ($parsed === null) {
                 Log::error('Africa\'s Talking balance response could not be parsed', [
-                    'raw_balance' => $rawBalance !== '' ? '[present]' : '[empty]',
+                    'raw_balance' => $rawBalance,
                     'country' => $credentials['country'],
+                    'payload' => $payload,
                 ]);
 
                 return [
                     'success' => false,
                     'message' => 'Unable to verify airtime stock right now. Please try again later.',
+                    'raw_balance' => $rawBalance,
+                    'at_payload' => $payload,
                 ];
             }
 
@@ -153,11 +187,15 @@ class AfricasTalkingService
                 'available_balance' => $parsed['amount'],
                 'currency' => $parsed['currency'],
                 'raw_balance' => $rawBalance,
+                'at_payload' => $payload,
+                'at_username' => $credentials['username'],
+                'at_country' => $credentials['country'],
             ];
         } catch (\Throwable $e) {
             Log::error('Africa\'s Talking balance check exception', [
                 'error' => class_basename($e),
-                'currency' => strtoupper($currency),
+                'message' => $e->getMessage(),
+                'currency' => $requestedCurrency,
             ]);
 
             return [
