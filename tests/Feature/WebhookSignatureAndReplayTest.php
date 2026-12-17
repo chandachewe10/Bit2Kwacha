@@ -264,12 +264,19 @@ class WebhookSignatureAndReplayTest extends TestCase
                 'status' => true,
                 'data' => ['id' => 'tr-bank-1', 'status' => 'pending'],
             ], 200),
-            'https://api.sandbox.africastalking.com/version1/airtime/send' => Http::response([
-                'errorMessage' => 'None',
-                'responses' => [
-                    ['status' => 'Sent', 'errorMessage' => 'None', 'requestId' => 'ATQid_1'],
-                ],
-            ], 201),
+            'https://api.sandbox.africastalking.com/version1/airtime/send' => Http::sequence()
+                ->push([
+                    'errorMessage' => 'None',
+                    'responses' => [
+                        ['status' => 'Sent', 'errorMessage' => 'None', 'requestId' => 'ATQid_1'],
+                    ],
+                ], 201)
+                ->push([
+                    'errorMessage' => 'None',
+                    'responses' => [
+                        ['status' => 'Sent', 'errorMessage' => 'None', 'requestId' => 'ATQid_mwk_1'],
+                    ],
+                ], 201),
         ]);
 
         // Use 056 prefix to verify payout operator mapping for new Zambian prefixes too
@@ -371,6 +378,36 @@ class WebhookSignatureAndReplayTest extends TestCase
         $this->assertSame('paid', $airtimeTx->fresh()->payment_status);
         $this->assertSame('sent', $airtimeTx->fresh()->airtime_status);
 
+        // MWK airtime delivery uses Africa's Talking "MWK <amount>" payload
+        $mwkAirtimeTx = AirtimePurchase::create([
+            'mobile_number' => '0999123456',
+            'amount_kwacha' => 1000,
+            'currency' => 'MWK',
+            'amount_sats' => 1300,
+            'checking_id' => 'charge_airtime_mwk_valid',
+            'payment_status' => 'unpaid',
+        ]);
+        $mwkAirtimeSig = hash_hmac('sha256', 'charge_airtime_mwk_valid', $this->openNodeKey);
+
+        $this->post('/api/confirm-bitcoin-to-airtime', [
+            'id' => 'charge_airtime_mwk_valid',
+            'status' => 'paid',
+            'hashed_order' => $mwkAirtimeSig,
+        ])->assertStatus(200);
+
+        $this->assertSame('sent', $mwkAirtimeTx->fresh()->airtime_status);
+        Http::assertSent(function ($request) {
+            if (!str_contains($request->url(), '/airtime/send')) {
+                return false;
+            }
+
+            $recipients = $request['recipients'] ?? [];
+            $first = $recipients[0] ?? [];
+
+            return ($first['phoneNumber'] ?? null) === '+265999123456'
+                && ($first['amount'] ?? null) === 'MWK 1000.00';
+        });
+
         // OpenNode withdrawal confirmation + duplicate protection
         $withdrawalTx = MobileToBitcoin::create([
             'phone_number' => '0971234567',
@@ -398,7 +435,7 @@ class WebhookSignatureAndReplayTest extends TestCase
         ])->assertStatus(200);
         $this->assertTrue((bool) $withdrawalTx->fresh()->is_used);
 
-        // Total outbound HTTP calls across all tests above: 1 mobile + 1 bank + 1 airtime = 3
-        Http::assertSentCount(3);
+        // Total outbound HTTP calls: 1 mobile + 1 bank + 2 airtime (ZMW + MWK) = 4
+        Http::assertSentCount(4);
     }
 }

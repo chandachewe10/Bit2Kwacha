@@ -16,13 +16,51 @@ class BitcoinPricingService
      */
     public function getZmwPerSatRate(): float
     {
-        $fallbackRate = (float) config('services.bitcoin.conversion_rate', 0.023);
+        return $this->getFiatPerSatRate('ZMW');
+    }
 
+    /**
+     * Get the effective MWK-per-SAT conversion rate (OpenNode BTCMWK).
+     */
+    public function getMwkPerSatRate(): float
+    {
+        return $this->getFiatPerSatRate('MWK');
+    }
+
+    /**
+     * Get fiat-per-SAT for a supported airtime currency.
+     */
+    public function getFiatPerSatRate(string $currency): float
+    {
+        $currency = strtoupper($currency);
+
+        return match ($currency) {
+            'MWK' => $this->resolveOpenNodeFiatPerSatRate(
+                cacheKey: 'opennode:btc_mwk_rate',
+                pairKey: 'BTCMWK',
+                fiatKey: 'MWK',
+                fallbackRate: (float) config('services.bitcoin.mwk_conversion_rate', 0.78),
+            ),
+            default => $this->resolveOpenNodeFiatPerSatRate(
+                cacheKey: 'opennode:btc_zmw_rate',
+                pairKey: 'BTCZMW',
+                fiatKey: 'ZMW',
+                fallbackRate: (float) config('services.bitcoin.conversion_rate', 0.023),
+            ),
+        };
+    }
+
+    private function resolveOpenNodeFiatPerSatRate(
+        string $cacheKey,
+        string $pairKey,
+        string $fiatKey,
+        float $fallbackRate
+    ): float {
         if (!config('services.bitcoin.use_open_node_exchange_rate', false)) {
             return $fallbackRate;
         }
 
-        $cachedRate = Cache::get('opennode:btc_zmw_rate');
+        $cachedRate = Cache::get($cacheKey);
         if (is_numeric($cachedRate) && (float) $cachedRate > 0) {
             return (float) $cachedRate;
         }
@@ -40,21 +78,37 @@ class BitcoinPricingService
 
             if ($response->successful()) {
                 $data = $response->json();
-                $btcZmw = $data['data']['BTCZMW']['ZMW'] ?? null;
+                $btcFiat = $data['data'][$pairKey][$fiatKey] ?? null;
 
-                if (is_numeric($btcZmw) && (float) $btcZmw > 0) {
-                    $rate = (float) $btcZmw / self::SATS_PER_BTC;
-                    Cache::put('opennode:btc_zmw_rate', $rate, now()->addSeconds(60));
+                if (is_numeric($btcFiat) && (float) $btcFiat > 0) {
+                    $rate = (float) $btcFiat / self::SATS_PER_BTC;
+                    Cache::put($cacheKey, $rate, now()->addSeconds(60));
                     return $rate;
                 }
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to fetch live OpenNode rate, using configured fallback', [
+                'pair' => $pairKey,
                 'message' => $e->getMessage(),
             ]);
         }
 
         return $fallbackRate;
+    }
+
+    /**
+     * @return array{min: float, max: float}
+     */
+    public function airtimeLimits(string $currency = 'ZMW'): array
+    {
+        $currency = strtoupper($currency);
+        $limits = config('services.bitcoin.airtime_limits.' . $currency)
+            ?? config('services.bitcoin.airtime_limits.ZMW');
+
+        return [
+            'min' => (float) ($limits['min'] ?? 5),
+            'max' => (float) ($limits['max'] ?? 1000),
+        ];
     }
 
     public function calculateBuyFromKwacha(float $amountKwacha, ?float $rateOverride = null): array
@@ -140,9 +194,27 @@ class BitcoinPricingService
         ];
     }
 
-    public function calculateAirtimeFromKwacha(float $amountKwacha, ?float $rateOverride = null): array
-    {
-        $rate = $rateOverride ?? $this->getZmwPerSatRate();
+    public function calculateAirtimeFromKwacha(
+        float $amountKwacha,
+        ?float $rateOverride = null,
+        string $currency = 'ZMW'
+    ): array {
+        $currency = strtoupper($currency);
+        if (!in_array($currency, ['ZMW', 'MWK'], true)) {
+            throw new \InvalidArgumentException('Unsupported airtime currency. Use ZMW or MWK.');
+        }
+
+        $limits = $this->airtimeLimits($currency);
+        if ($amountKwacha < $limits['min'] || $amountKwacha > $limits['max']) {
+            throw new \InvalidArgumentException(sprintf(
+                'Airtime amount must be between %s and %s %s.',
+                number_format($limits['min'], 2, '.', ''),
+                number_format($limits['max'], 2, '.', ''),
+                $currency
+            ));
+        }
+
+        $rate = $rateOverride ?? $this->getFiatPerSatRate($currency);
         if ($rate <= 0) {
             throw new RuntimeException('Invalid conversion rate configured.');
         }
@@ -156,6 +228,7 @@ class BitcoinPricingService
 
         return [
             'conversion_rate' => $rate,
+            'currency' => $currency,
             'amount_kwacha' => round($amountKwacha, 2),
             'amount_sats' => $amountSats,
             'conversion_fee' => $conversionFee,

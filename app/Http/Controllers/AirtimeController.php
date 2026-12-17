@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AirtimePurchase;
 use App\Services\AfricasTalkingService;
 use App\Services\BitcoinPricingService;
+use App\Services\MalawianMobileNumber;
 use App\Services\OpenNodeService;
 use App\Services\ZambianMobileNumber;
 use App\Support\LogSanitizer;
@@ -16,6 +17,8 @@ use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class AirtimeController extends Controller
 {
+    private const SUPPORTED_CURRENCIES = ['ZMW', 'MWK'];
+
     /**
      * Read-only Africa's Talking float check used by clients before invoice generation.
      */
@@ -23,10 +26,12 @@ class AirtimeController extends Controller
     {
         $validated = $request->validate([
             'amount_kwacha' => 'nullable|numeric|min:0',
+            'currency' => 'nullable|string|in:ZMW,MWK,zmw,mwk',
         ]);
 
+        $currency = strtoupper((string) ($validated['currency'] ?? 'ZMW'));
         $requiredAmount = isset($validated['amount_kwacha']) ? (float) $validated['amount_kwacha'] : null;
-        $result = $this->checkAtBalance($africastalking, $requiredAmount);
+        $result = $this->checkAtBalance($africastalking, $requiredAmount, $currency);
 
         $statusCode = $result['status'] === 'success' ? 200 : 503;
 
@@ -36,13 +41,21 @@ class AirtimeController extends Controller
     /**
      * @return array<string, mixed>
      */
-    public function checkAtBalance(AfricasTalkingService $africastalking, ?float $requiredAmount = null): array
-    {
+    public function checkAtBalance(
+        AfricasTalkingService $africastalking,
+        ?float $requiredAmount = null,
+        string $currency = 'ZMW'
+    ): array {
+        $currency = strtoupper($currency);
+        if (!in_array($currency, self::SUPPORTED_CURRENCIES, true)) {
+            $currency = 'ZMW';
+        }
+
         if (!config('services.balance_check.enabled', true)) {
             $result = [
                 'status' => 'success',
                 'balance_check_skipped' => true,
-                'currency' => 'ZMW',
+                'currency' => $currency,
             ];
 
             if ($requiredAmount !== null) {
@@ -62,12 +75,25 @@ class AirtimeController extends Controller
         }
 
         $available = round((float) ($balance['available_balance'] ?? 0), 4);
-        $currency = (string) ($balance['currency'] ?? 'ZMW');
+        $balanceCurrency = strtoupper((string) ($balance['currency'] ?? 'ZMW'));
+
+        if ($balanceCurrency !== $currency) {
+            return [
+                'status' => 'error',
+                'currency' => $balanceCurrency,
+                'requested_currency' => $currency,
+                'message' => sprintf(
+                    'Airtime stock is currently available in %s only. Please choose %s or try again later.',
+                    $balanceCurrency,
+                    $balanceCurrency
+                ),
+            ];
+        }
 
         $result = [
             'status' => 'success',
             'available_balance' => $available,
-            'currency' => $currency,
+            'currency' => $balanceCurrency,
         ];
 
         if ($requiredAmount !== null) {
@@ -83,7 +109,7 @@ class AirtimeController extends Controller
                 $result['message'] = sprintf(
                     'Please buy not more than %s %s',
                     $displayMax,
-                    $currency
+                    $balanceCurrency
                 );
             }
         }
@@ -99,14 +125,26 @@ class AirtimeController extends Controller
         try {
             $data = $request->validate([
                 'phone' => 'required|string|max:20',
-                'amount_kwacha' => 'required|numeric|min:5|max:1000',
+                'amount_kwacha' => 'required|numeric|min:0.01',
+                'currency' => 'nullable|string|in:ZMW,MWK,zmw,mwk',
                 'amount_sats' => 'nullable|numeric|min:1',
                 'amount_btc' => 'nullable|numeric|min:0',
                 'total_sats' => 'nullable|numeric|min:1',
             ]);
 
-            $normalizedPhone = ZambianMobileNumber::normalize($data['phone']);
-            $serverCalc = $pricing->calculateAirtimeFromKwacha((float) $data['amount_kwacha']);
+            $currency = strtoupper((string) ($data['currency'] ?? 'ZMW'));
+            if (!in_array($currency, self::SUPPORTED_CURRENCIES, true)) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Unsupported airtime currency. Use ZMW or MWK.',
+                ], 422);
+            }
+
+            $normalizedPhone = $currency === 'MWK'
+                ? MalawianMobileNumber::normalize($data['phone'])
+                : ZambianMobileNumber::normalize($data['phone']);
+
+            $serverCalc = $pricing->calculateAirtimeFromKwacha((float) $data['amount_kwacha'], null, $currency);
 
             if (isset($data['total_sats']) && (float) $data['total_sats'] < ($serverCalc['total_sats'] * 0.95)) {
                 return response()->json([
@@ -115,13 +153,13 @@ class AirtimeController extends Controller
                 ], 422);
             }
 
-            $floatCheck = $this->checkAtBalance($africastalking, (float) $serverCalc['amount_kwacha']);
+            $floatCheck = $this->checkAtBalance($africastalking, (float) $serverCalc['amount_kwacha'], $currency);
             if (($floatCheck['status'] ?? '') !== 'success' || ($floatCheck['sufficient'] ?? true) === false) {
                 return response()->json([
                     'status' => 'error',
                     'insufficient_airtime_balance' => (bool) ($floatCheck['insufficient_airtime_balance'] ?? false),
                     'available_balance' => $floatCheck['available_balance'] ?? null,
-                    'currency' => $floatCheck['currency'] ?? 'ZMW',
+                    'currency' => $floatCheck['currency'] ?? $currency,
                     'message' => $floatCheck['message']
                         ?? 'Unable to verify airtime stock right now. Please try again later.',
                 ], !empty($floatCheck['insufficient_airtime_balance']) ? 422 : 503);
@@ -151,7 +189,11 @@ class AirtimeController extends Controller
                 'Content-Type' => 'application/json',
             ])->timeout(15)->post(OpenNodeService::chargesUrl(), OpenNodeService::chargePayload([
                 'amount' => (int) $serverCalc['total_sats'],
-                'description' => 'Airtime purchase - ' . LogSanitizer::maskPhone($normalizedPhone),
+                'description' => sprintf(
+                    'Airtime purchase (%s) - %s',
+                    $currency,
+                    LogSanitizer::maskPhone($normalizedPhone)
+                ),
                 'customer_name' => 'Customer',
                 'customer_email' => 'customer@bitkwik.com',
                 'order_id' => 'airtime_' . Str::uuid()->toString(),
@@ -205,6 +247,7 @@ class AirtimeController extends Controller
                 'user_id' => auth()->check() ? auth()->id() : null,
                 'mobile_number' => $normalizedPhone,
                 'amount_kwacha' => $serverCalc['amount_kwacha'],
+                'currency' => $currency,
                 'amount_sats' => $serverCalc['amount_sats'],
                 'amount_btc' => $serverCalc['amount_btc'],
                 'convenience_fee' => $serverCalc['conversion_fee'],
@@ -223,6 +266,7 @@ class AirtimeController extends Controller
                 'qr_code_path' => $qrCodeFileName,
                 'qr_code_url' => $qrCodeFileName ? asset('images/qrcodes/' . $qrCodeFileName) : null,
                 'checking_id' => $checkingId,
+                'currency' => $currency,
                 'amount_kwacha' => $serverCalc['amount_kwacha'],
                 'amount_sats' => $serverCalc['amount_sats'],
                 'total_sats' => $serverCalc['total_sats'],

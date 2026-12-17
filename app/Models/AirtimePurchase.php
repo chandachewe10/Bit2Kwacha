@@ -11,6 +11,7 @@ class AirtimePurchase extends Model
         'amount_btc',
         'amount_sats',
         'amount_kwacha',
+        'currency',
         'convenience_fee',
         'total_sats',
         'network_fee',

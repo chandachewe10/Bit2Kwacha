@@ -15,14 +15,26 @@ import QRCode from 'react-native-qrcode-svg';
 import { exchangeService } from '../services/exchangeService';
 import { theme } from '../config/theme';
 
+const AIRTIME_SERVICE_FEE_RATE = 0.02;
+const DEFAULT_LIMITS = {
+  ZMW: { min: 5, max: 1000 },
+  MWK: { min: 500, max: 30000 },
+};
+
 export default function AirtimeScreen() {
   const [phone, setPhone] = useState('');
   const [amountKwacha, setAmountKwacha] = useState('');
-  const [conversionRate, setConversionRate] = useState(0.023);
+  const [currency, setCurrency] = useState('ZMW');
+  const [zmwRate, setZmwRate] = useState(0.023);
+  const [mwkRate, setMwkRate] = useState(0.78);
+  const [airtimeLimits, setAirtimeLimits] = useState(DEFAULT_LIMITS);
   const [loading, setLoading] = useState(false);
   const [calculations, setCalculations] = useState(null);
   const [invoiceModal, setInvoiceModal] = useState(false);
   const [invoiceData, setInvoiceData] = useState(null);
+
+  const conversionRate = currency === 'MWK' ? mwkRate : zmwRate;
+  const limits = airtimeLimits[currency] || DEFAULT_LIMITS[currency] || DEFAULT_LIMITS.ZMW;
 
   useEffect(() => {
     fetchExchangeRates();
@@ -31,19 +43,28 @@ export default function AirtimeScreen() {
   const fetchExchangeRates = async () => {
     try {
       const result = await exchangeService.getExchangeRates();
-      if (result.status === 'success' && result.btc_zmw) {
-        setConversionRate(result.btc_zmw / 100000000);
+      if (result.status === 'success') {
+        if (result.btc_zmw) {
+          setZmwRate(result.btc_zmw / 100000000);
+        }
+        if (result.btc_mwk) {
+          setMwkRate(result.btc_mwk / 100000000);
+        }
+        if (result.airtime_limits) {
+          setAirtimeLimits({
+            ...DEFAULT_LIMITS,
+            ...result.airtime_limits,
+          });
+        }
       }
     } catch (error) {
       console.error('Error fetching rates:', error);
     }
   };
 
-  const AIRTIME_SERVICE_FEE_RATE = 0.02; // 2% service fee
-
   const calculateAirtime = () => {
     const amount = parseFloat(amountKwacha) || 0;
-    if (amount < 5 || amount > 1000) {
+    if (amount < limits.min || amount > limits.max) {
       setCalculations(null);
       return;
     }
@@ -59,17 +80,21 @@ export default function AirtimeScreen() {
       amountBtc,
       totalSats,
       amountKwacha: amount,
+      currency,
     });
   };
 
   useEffect(() => {
     calculateAirtime();
-  }, [amountKwacha, conversionRate]);
+  }, [amountKwacha, conversionRate, currency, limits.min, limits.max]);
 
   const handlePurchase = async () => {
     const amount = parseFloat(amountKwacha);
-    if (!phone || !amount || amount < 5 || amount > 1000) {
-      Alert.alert('Validation Error', 'Please enter a valid phone number and amount between 5 and 1,000 ZMW');
+    if (!phone || !amount || amount < limits.min || amount > limits.max) {
+      Alert.alert(
+        'Validation Error',
+        `Please enter a valid phone number and amount between ${limits.min.toLocaleString()} and ${limits.max.toLocaleString()} ${currency}`
+      );
       return;
     }
 
@@ -81,14 +106,14 @@ export default function AirtimeScreen() {
     setLoading(true);
 
     try {
-      const balanceCheck = await exchangeService.checkAirtimeBalance(calculations.amountKwacha);
+      const balanceCheck = await exchangeService.checkAirtimeBalance(calculations.amountKwacha, currency);
       if (balanceCheck.status === 'error' || balanceCheck.sufficient === false) {
         const available = balanceCheck.available_balance != null
           ? Number(balanceCheck.available_balance).toFixed(2)
           : null;
-        const currency = balanceCheck.currency || 'ZMW';
+        const stockCurrency = balanceCheck.currency || currency;
         const message = balanceCheck.insufficient_airtime_balance && available !== null
-          ? `Please buy not more than ${available} ${currency}`
+          ? `Please buy not more than ${available} ${stockCurrency}`
           : (balanceCheck.message || 'Unable to verify airtime stock right now. Please try again later.');
         Alert.alert(
           balanceCheck.insufficient_airtime_balance ? 'Insufficient Airtime Stock' : 'Airtime Stock Check Failed',
@@ -99,6 +124,7 @@ export default function AirtimeScreen() {
 
       const data = {
         phone,
+        currency,
         amount_kwacha: calculations.amountKwacha,
         amount_sats: calculations.amountSats,
         amount_btc: calculations.amountBtc,
@@ -111,11 +137,11 @@ export default function AirtimeScreen() {
         const available = result.available_balance != null
           ? Number(result.available_balance).toFixed(2)
           : null;
-        const currency = result.currency || 'ZMW';
+        const stockCurrency = result.currency || currency;
         Alert.alert(
           result.insufficient_airtime_balance ? 'Insufficient Airtime Stock' : 'Error',
           result.insufficient_airtime_balance && available !== null
-            ? `Please buy not more than ${available} ${currency}`
+            ? `Please buy not more than ${available} ${stockCurrency}`
             : (result.message || 'Failed to generate invoice')
         );
         return;
@@ -131,11 +157,11 @@ export default function AirtimeScreen() {
         const available = apiData.available_balance != null
           ? Number(apiData.available_balance).toFixed(2)
           : null;
-        const currency = apiData.currency || 'ZMW';
+        const stockCurrency = apiData.currency || currency;
         Alert.alert(
           'Insufficient Airtime Stock',
           available !== null
-            ? `Please buy not more than ${available} ${currency}`
+            ? `Please buy not more than ${available} ${stockCurrency}`
             : (apiData.message || 'Please buy a smaller airtime amount.')
         );
       } else {
@@ -189,6 +215,8 @@ export default function AirtimeScreen() {
     }
   };
 
+  const invoiceCurrency = invoiceData?.currency || currency;
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.card}>
@@ -196,17 +224,39 @@ export default function AirtimeScreen() {
         <Text style={styles.subtitle}>Pay with Bitcoin, receive talktime on your phone</Text>
 
         <View style={styles.formGroup}>
+          <Text style={styles.label}>Country / Currency</Text>
+          <View style={styles.currencyRow}>
+            {['ZMW', 'MWK'].map((code) => (
+              <TouchableOpacity
+                key={code}
+                style={[styles.currencyChip, currency === code && styles.currencyChipActive]}
+                onPress={() => setCurrency(code)}
+              >
+                <Text style={[styles.currencyChipText, currency === code && styles.currencyChipTextActive]}>
+                  {code === 'ZMW' ? 'Zambia (ZMW)' : 'Malawi (MWK)'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.formGroup}>
           <Text style={styles.label}>Phone Number</Text>
           <View style={styles.inputWrapper}>
             <TextInput
               style={styles.input}
-              placeholder="09XXXXXXXX"
+              placeholder={currency === 'MWK' ? '099XXXXXXX' : '09XXXXXXXX'}
               placeholderTextColor={theme.colors.textGray}
               value={phone}
               onChangeText={setPhone}
               keyboardType="phone-pad"
             />
           </View>
+          <Text style={styles.helpText}>
+            {currency === 'MWK'
+              ? 'Airtel or TNM Malawi number'
+              : 'Airtel, MTN, or Zamtel Zambia number'}
+          </Text>
         </View>
 
         <View style={styles.formGroup}>
@@ -220,7 +270,7 @@ export default function AirtimeScreen() {
               onChangeText={setAmountKwacha}
               keyboardType="decimal-pad"
             />
-            <Text style={styles.suffix}>ZMW</Text>
+            <Text style={styles.suffix}>{currency}</Text>
           </View>
         </View>
 
@@ -228,7 +278,7 @@ export default function AirtimeScreen() {
           <View style={styles.calcBox}>
             <View style={styles.calcRow}>
               <Text style={styles.calcLabel}>Airtime Value:</Text>
-              <Text style={styles.calcValue}>{calculations.amountKwacha.toFixed(2)} ZMW</Text>
+              <Text style={styles.calcValue}>{calculations.amountKwacha.toFixed(2)} {currency}</Text>
             </View>
             <View style={styles.calcRow}>
               <Text style={styles.calcLabel}>You'll Pay:</Text>
@@ -239,7 +289,7 @@ export default function AirtimeScreen() {
 
         <View style={styles.infoBadge}>
           <Text style={styles.infoText}>
-            Rate: 1 SAT = {conversionRate.toFixed(4)} ZMW | Min: 5 ZMW | Max: 1,000 ZMW
+            Rate: 1 SAT = {conversionRate.toFixed(4)} {currency} | Min: {limits.min.toLocaleString()} {currency} | Max: {limits.max.toLocaleString()} {currency}
           </Text>
         </View>
 
@@ -268,7 +318,7 @@ export default function AirtimeScreen() {
             {invoiceData && (
               <>
                 <Text style={styles.modalText}>
-                  Scan the QR code to pay. You'll receive {invoiceData.amount_kwacha} ZMW airtime on {phone}.
+                  Scan the QR code to pay. You'll receive {invoiceData.amount_kwacha} {invoiceCurrency} airtime on {phone}.
                 </Text>
                 <View style={styles.qrContainer}>
                   <View style={styles.qrCodeWrapper}>
@@ -346,6 +396,36 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: theme.colors.text,
     marginBottom: theme.spacing.xs,
+  },
+  currencyRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  currencyChip: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.md,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+  },
+  currencyChipActive: {
+    borderColor: theme.colors.primary,
+    backgroundColor: 'rgba(247, 147, 26, 0.1)',
+  },
+  currencyChipText: {
+    fontSize: 13,
+    color: theme.colors.textGray,
+    fontWeight: '600',
+  },
+  currencyChipTextActive: {
+    color: theme.colors.primary,
+  },
+  helpText: {
+    fontSize: 12,
+    color: theme.colors.textGray,
+    marginTop: 4,
   },
   inputWrapper: {
     flexDirection: 'row',
