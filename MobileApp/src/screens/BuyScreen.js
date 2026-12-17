@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native';
 import { exchangeService } from '../services/exchangeService';
 import { theme } from '../config/theme';
-import { API_BASE_URL } from '../config/api';
 import RecipientPhoneInput from '../components/RecipientPhoneInput';
 import { normalizeZambianPhone } from '../utils/zambianPhone';
 
@@ -108,22 +107,31 @@ export default function BuyScreen() {
         return;
       }
 
-      setLoadingText('Proceeding to Payment...');
-      const params = new URLSearchParams({
+      setLoadingText('Preparing Payment...');
+      // POST checkout details (including long BOLT11) to the API, then open a short
+      // browser URL. Putting invoices in GET query strings overflows URL limits and
+      // can land users on unrelated API JSON pages in the system browser.
+      const prepared = await exchangeService.prepareBuyCheckout({
         phone: recipient.phone,
         name: recipient.account_name,
-        amount_kwacha: parseFloat(amountKwacha).toString(),
-        amount_sats: Math.round(calculations.amountSats).toString(),
-        amount_btc: calculations.amountBtc.toString(),
-        conversion_fee: calculations.conversionFee.toString(),
-        network_fee: networkFee.toString(),
-        total_amount: calculations.totalAmount.toString(),
+        amount_kwacha: parseFloat(amountKwacha),
         lightning_invoice: normalizeLightningInvoice(lightningInvoice),
         type: 'buy',
       });
-      const fullUrl = `${API_BASE_URL}/subscription/payment?${params.toString()}`;
-      if (await Linking.canOpenURL(fullUrl)) await Linking.openURL(fullUrl);
-      else Alert.alert('Error', 'Unable to open payment page. Please check your internet connection.');
+
+      if (prepared.status === 'error' || !prepared.checkout_url) {
+        Alert.alert('Payment Error', prepared.message || 'Unable to start payment. Please try again.');
+        setLoadingText('Proceed to Payment');
+        return;
+      }
+
+      setLoadingText('Opening Payment...');
+      const checkoutUrl = prepared.checkout_url;
+      try {
+        await Linking.openURL(checkoutUrl);
+      } catch {
+        Alert.alert('Error', 'Unable to open payment page. Please check your internet connection.');
+      }
     } catch (error) {
       console.error('Payment error:', error);
       Alert.alert('Error', error.response?.data?.message || error.message || 'An error occurred. Please try again.');

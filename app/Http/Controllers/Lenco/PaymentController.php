@@ -6,6 +6,7 @@ use App\Exceptions\MobileMoneyLookupException;
 use App\Http\Controllers\Controller;
 use App\Models\MobileToBitcoin;
 use App\Services\BitcoinPricingService;
+use App\Services\BuyCheckoutService;
 use App\Services\LencoMobileMoneyService;
 use App\Services\OpenNodeService;
 use App\Services\ZambianMobileNumber;
@@ -17,9 +18,48 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class PaymentController extends Controller
 {
+    /**
+     * Mobile-friendly buy checkout: validate + price server-side, then return a short
+     * browser URL. Avoids stuffing long Lightning invoices into GET query strings.
+     */
+    public function prepareCheckout(Request $request, BuyCheckoutService $checkout)
+    {
+        try {
+            $result = $checkout->prepare($request);
+            if (!is_array($result)) {
+                return $result;
+            }
+
+            $token = $checkout->storeCheckout($result);
+            session()->put('pending_transaction_data', $result);
+
+            return response()->json([
+                'status' => 'success',
+                'checkout_url' => $checkout->checkoutUrl($token),
+                'reference' => $result['reference'] ?? null,
+                'amount_sats' => $result['amount_sats'] ?? null,
+                'total_amount' => $result['total_amount'] ?? null,
+            ]);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => collect($e->errors())->flatten()->first() ?: 'Validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('Buy checkout prepare failed', ['message' => $e->getMessage()]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Unable to start payment. Please try again.',
+            ], 500);
+        }
+    }
+
     public function completeSubscription(
         Request $request,
         LencoMobileMoneyService $lenco,

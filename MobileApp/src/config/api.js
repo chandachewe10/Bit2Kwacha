@@ -35,6 +35,7 @@ export const apiEndpoints = {
     resolveMobileMoney: "/api/resolve-mobile-money",
     generateInvoice: "/api/generate-invoice",
     generateAirtimeInvoice: "/api/generate-airtime-invoice",
+    prepareBuyCheckout: "/api/prepare-buy-checkout",
     subscriptionPayment: "/subscription/payment",
     completeSubscription: "/api/complete-subscription",
 };
