@@ -68,20 +68,44 @@ class AirtimeController extends Controller
 
         $balance = $africastalking->getAccountBalance($currency);
         if (!($balance['success'] ?? false)) {
+            Log::warning('Airtime balance check failed', [
+                'requested_currency' => $currency,
+                'message' => $balance['message'] ?? null,
+                'raw_balance' => $balance['raw_balance'] ?? null,
+                'at_payload' => $balance['at_payload'] ?? null,
+                'at_http_status' => $balance['at_http_status'] ?? null,
+            ]);
+
             return [
                 'status' => 'error',
                 'message' => $balance['message'] ?? 'Unable to verify airtime stock right now. Please try again later.',
+                'raw_balance' => $balance['raw_balance'] ?? null,
+                'at_payload' => $balance['at_payload'] ?? null,
             ];
         }
 
         $available = round((float) ($balance['available_balance'] ?? 0), 4);
         $balanceCurrency = strtoupper((string) ($balance['currency'] ?? $currency));
+        $rawBalance = $balance['raw_balance'] ?? null;
+
+        Log::info('Airtime balance check result', [
+            'requested_currency' => $currency,
+            'reported_currency' => $balanceCurrency,
+            'available_balance' => $available,
+            'raw_balance' => $rawBalance,
+            'at_username' => $balance['at_username'] ?? null,
+            'at_country' => $balance['at_country'] ?? null,
+            'at_payload' => $balance['at_payload'] ?? null,
+        ]);
 
         if ($balanceCurrency !== $currency) {
             return [
                 'status' => 'error',
                 'currency' => $balanceCurrency,
                 'requested_currency' => $currency,
+                'raw_balance' => $rawBalance,
+                'at_payload' => $balance['at_payload'] ?? null,
+                'at_username' => $balance['at_username'] ?? null,
                 'message' => sprintf(
                     'Airtime stock for %s could not be verified (provider reported %s). Please try again later.',
                     $currency,
@@ -94,6 +118,7 @@ class AirtimeController extends Controller
             'status' => 'success',
             'available_balance' => $available,
             'currency' => $balanceCurrency,
+            'raw_balance' => $rawBalance,
         ];
 
         if ($requiredAmount !== null) {
