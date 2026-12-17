@@ -45,6 +45,11 @@ export const exchangeService = {
     return response.data;
   },
 
+  async prepareBuyCheckout(data) {
+    const response = await api.post(apiEndpoints.prepareBuyCheckout, data);
+    return response.data;
+  },
+
   async completeSubscription(data) {
     const response = await api.post(apiEndpoints.completeSubscription, data);
     return response.data;

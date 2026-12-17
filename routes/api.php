@@ -58,6 +58,9 @@ Route::post('/generate-invoice', [SellBitcoinController::class, 'generateInvoice
 Route::post('/generate-airtime-invoice', [AirtimeController::class, 'generateInvoice'])
     ->middleware('throttle:20,1')
     ->name('api.generate.airtime.invoice');
+Route::post('/prepare-buy-checkout', [PaymentController::class, 'prepareCheckout'])
+    ->middleware('throttle:20,1')
+    ->name('api.prepare.buy.checkout');
 Route::post('/complete-subscription', [PaymentController::class, 'completeSubscription'])
     ->middleware('throttle:20,1')
     ->name('api.complete.subscription');
